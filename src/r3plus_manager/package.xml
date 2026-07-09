@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>r3plus_manager</name>
+  <version>0.1.0</version>
+  <description>R3 PLUS Node Manager</description>
+  <maintainer email="dev@r3plus.com">R3 PLUS</maintainer>
+  <license>MIT</license>
+  <depend>rclpy</depend>
+  <depend>std_srvs</depend>
+  <depend>r3plus_interfaces</depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

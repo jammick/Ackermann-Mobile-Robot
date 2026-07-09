@@ -1,0 +1,60 @@
+/* custom-tab-bar/index.wxss */
+
+.tab-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 128rpx;
+  padding-bottom: env(safe-area-inset-bottom);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  background: rgba(255,255,255,0.22);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+  border-top: 1rpx solid rgba(255,255,255,0.3);
+  box-shadow:
+    inset 0 2rpx 6rpx rgba(255,255,255,0.4),
+    0 -4rpx 24rpx rgba(0,0,0,0.03);
+  z-index: 999;
+}
+
+.tab-item {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72rpx;
+  border-radius: 999rpx;
+  background: rgba(255,255,255,0.15);
+  border: 1rpx solid rgba(255,255,255,0.2);
+  box-shadow:
+    inset 0 1rpx 2rpx rgba(255,255,255,0.3),
+    0 2rpx 8rpx rgba(0,0,0,0.02);
+  transition: all 300ms ease;
+}
+
+.tab-item.active {
+  background: linear-gradient(135deg, rgba(30,30,30,0.80), rgba(10,10,10,0.88));
+  border-color: rgba(255,255,255,0.1);
+  box-shadow:
+    inset 0 2rpx 4rpx rgba(255,255,255,0.06),
+    inset 0 -2rpx 4rpx rgba(0,0,0,0.3),
+    0 4rpx 16rpx rgba(0,0,0,0.10);
+}
+
+.tab-text {
+  font-size: 26rpx;
+  font-weight: 500;
+  letter-spacing: 2px;
+  color: #888;
+  transition: none;
+}
+
+.tab-item.active .tab-text {
+  color: #FFFFFF;
+}

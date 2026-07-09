@@ -1,0 +1,218 @@
+/* 全局样式 — 黑白极简 + 液态玻璃 + 渐变 */
+
+page {
+  background: linear-gradient(180deg, #FAFAFA 0%, #EEEEEE 100%);
+  background-attachment: fixed;
+  color: #111;
+  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'PingFang SC', sans-serif;
+  font-size: 32rpx;
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+.container {
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+
+/* ============ 液态玻璃混合 ============ */
+/*
+  核心公式：
+  - 背景：rgba(255,255,255,0.25~0.45) 多层叠加
+  - 模糊：blur(20~40px)
+  - 边框：1px rgba(255,255,255,0.5) 外 + 内阴影模拟折射
+  - 高光：inset box-shadow 左上白 右下暗
+  - 投影：柔和外阴影
+*/
+
+/* ============ 通用卡片 ============ */
+.card {
+  background: rgba(255,255,255,0.35);
+  -webkit-backdrop-filter: blur(28px);
+  backdrop-filter: blur(28px);
+  border-radius: 28rpx;
+  padding: 36rpx;
+  margin-bottom: 20rpx;
+  border: 1rpx solid rgba(255,255,255,0.45);
+  box-shadow:
+    inset 0 1rpx 2rpx rgba(255,255,255,0.6),
+    inset 0 -1rpx 2rpx rgba(0,0,0,0.02),
+    0 4rpx 24rpx rgba(0,0,0,0.04);
+}
+
+.card-title {
+  font-size: 28rpx;
+  color: #666;
+  margin-bottom: 16rpx;
+  font-weight: 500;
+  letter-spacing: 1px;
+}
+
+/* ============ 液态玻璃胶囊按钮 ============ */
+
+/* 主胶囊 — 深色液态玻璃 */
+.btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 88rpx;
+  border-radius: 999rpx;
+  font-size: 28rpx;
+  font-weight: 500;
+  letter-spacing: 2px;
+  border: 1rpx solid rgba(255,255,255,0.15);
+  background: linear-gradient(135deg, rgba(30,30,30,0.85), rgba(10,10,10,0.90));
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  color: #FFF;
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 2rpx 4rpx rgba(255,255,255,0.08),
+    inset 0 -2rpx 4rpx rgba(0,0,0,0.3),
+    0 8rpx 32rpx rgba(0,0,0,0.12);
+  transition: all 200ms ease;
+}
+.btn-primary:active {
+  transform: scale(0.97);
+  box-shadow:
+    inset 0 2rpx 6rpx rgba(255,255,255,0.06),
+    inset 0 -2rpx 6rpx rgba(0,0,0,0.35),
+    0 4rpx 16rpx rgba(0,0,0,0.08);
+}
+
+/* 线框胶囊 — 透明液态玻璃 */
+.btn-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999rpx;
+  background: rgba(255,255,255,0.18);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 1rpx solid rgba(255,255,255,0.35);
+  color: #111;
+  font-size: 28rpx;
+  font-weight: 500;
+  letter-spacing: 2px;
+  padding: 18rpx 48rpx;
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 2rpx 4rpx rgba(255,255,255,0.5),
+    inset 0 -1rpx 2rpx rgba(0,0,0,0.04),
+    0 4rpx 20rpx rgba(0,0,0,0.04);
+  transition: all 300ms ease;
+}
+.btn-pill:active {
+  background: rgba(0,0,0,0.06);
+  transform: scale(0.97);
+}
+
+/* 描边胶囊 — 浅色液态玻璃边框 */
+.btn-outline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999rpx;
+  background: rgba(255,255,255,0.18);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 1rpx solid rgba(255,255,255,0.35);
+  color: #444;
+  font-size: 28rpx;
+  font-weight: 500;
+  letter-spacing: 1px;
+  padding: 18rpx 24rpx;
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 1rpx 3rpx rgba(255,255,255,0.4),
+    0 2rpx 12rpx rgba(0,0,0,0.03);
+  transition: all 200ms ease;
+}
+.btn-outline:active {
+  background: rgba(0,0,0,0.04);
+  transform: scale(0.97);
+}
+
+/* 幽灵胶囊 — 极淡液态玻璃 */
+.btn-ghost {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999rpx;
+  background: rgba(255,255,255,0.22);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: #444;
+  font-size: 28rpx;
+  font-weight: 500;
+  letter-spacing: 1px;
+  padding: 18rpx 24rpx;
+  border: 1rpx solid rgba(255,255,255,0.3);
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 1rpx 3rpx rgba(255,255,255,0.4),
+    0 2rpx 12rpx rgba(0,0,0,0.03);
+  transition: all 300ms ease;
+}
+.btn-ghost:active {
+  background: rgba(0,0,0,0.04);
+  transform: scale(0.97);
+}
+
+/* 危险胶囊 — 深色液态玻璃 */
+.btn-danger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, rgba(30,30,30,0.85), rgba(10,10,10,0.90));
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  color: #FFF;
+  font-size: 28rpx;
+  font-weight: 500;
+  letter-spacing: 2px;
+  padding: 18rpx 40rpx;
+  border: 1rpx solid rgba(255,255,255,0.12);
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 2rpx 4rpx rgba(255,255,255,0.08),
+    inset 0 -2rpx 4rpx rgba(0,0,0,0.3),
+    0 8rpx 32rpx rgba(0,0,0,0.12);
+  transition: all 200ms ease;
+}
+.btn-danger:active {
+  transform: scale(0.97);
+  opacity: 0.9;
+}
+
+
+/* ============ 分割 ============ */
+.divider {
+  height: 1rpx;
+  background: linear-gradient(90deg, transparent, rgba(0,0,0,0.06), transparent);
+  margin: 28rpx 0;
+}
+
+/* ============ 空状态 ============ */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 120rpx;
+}
+.empty-icon {
+  font-size: 72rpx;
+  margin-bottom: 20rpx;
+  opacity: 0.12;
+}
+.empty-text {
+  font-size: 32rpx;
+  color: #999;
+  letter-spacing: 1px;
+}
+.empty-hint {
+  font-size: 28rpx;
+  color: #BBB;
+  margin-top: 8rpx;
+}

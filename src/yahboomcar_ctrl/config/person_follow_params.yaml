@@ -1,0 +1,46 @@
+# person_follow_params.yaml
+# 人体跟随节点参数配置
+
+person_follower:
+  ros__parameters:
+    # 跟随距离
+    target_distance: 0.8          # 目标跟随距离 (m)
+    min_track_distance: 0.4       # 小于此距离停车 (跟更紧)
+    max_track_distance: 4.0       # 大于此距离不跟随
+
+    # 速度限制
+    max_linear_vel: 0.4           # 最大前进速度 (m/s)
+    max_angular_vel: 0.6          # 最大转向速度 (rad/s)
+
+    # PI 控制增益 (距离)
+    kp_distance: 0.6              # 距离误差比例增益
+    ki_distance: 0.05             # 距离误差积分增益 (消除稳态误差)
+
+    # P 控制增益 (角度)
+    kp_angular: 1.2               # 角度误差增益 (降低防乱转)
+
+    # 角度平滑
+    cx_deadzone: 0.05             # 中心死区 (归一化), 人在正中时不转向
+    wz_rate_limit: 0.3            # 角速度变化率限制 (rad/s²), 防止猛转
+
+    # 安全
+    obstacle_min_dist: 0.3        # 前方障碍物停车距离 (m)
+    obstacle_warn_dist: 0.6       # 前方障碍物预警距离 (m, 开始减速)
+    lost_timeout: 2.0             # 目标丢失超时 (s)
+
+    # 检测过滤
+    score_threshold: 0.2          # 与 dosod score_threshold 对齐
+
+    # 目标匹配 (基于位置最近邻)
+    match_threshold: 0.3          # 归一化位置偏移阈值，小于此值认为是同一人
+
+    # 相机参数
+    camera_hfov: 1.047            # 水平 FOV (rad, ~60°)
+    detect_image_width: 640       # dosod 输出 rect 的坐标系宽度 (px)
+    detect_image_height: 480      # dosod 输出 rect 的坐标系高度 (px)
+
+    # Topic
+    cmd_vel_topic: "/cmd_vel"
+    detection_topic: "/perception/detection/dosod"
+    depth_topic: "/camera/depth/image_raw"
+    scan_topic: "/depth_scan"

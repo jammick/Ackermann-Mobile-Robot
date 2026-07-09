@@ -1,0 +1,34 @@
+<!-- components/joystick/joystick.wxml -->
+<view class="joystick-wrapper">
+  <!-- 摇杆底座 -->
+  <view class="joystick-area" 
+        bind:touchstart="onTouchStart" 
+        bind:touchmove="onTouchMove" 
+        bind:touchend="onTouchEnd"
+        bind:touchcancel="onTouchEnd">
+    
+    <!-- 底圈 -->
+    <view class="joystick-base {{disabled ? 'disabled' : ''}}">
+      <!-- 十字线 -->
+      <view class="crosshair-h"></view>
+      <view class="crosshair-v"></view>
+    </view>
+
+    <!-- 摇杆球 -->
+    <view class="joystick-knob {{touching ? 'active' : ''}} {{disabled ? 'disabled' : ''}}" 
+          style="transform: translate({{knobX}}px, {{knobY}}px);">
+    </view>
+  </view>
+
+  <!-- 数值显示 -->
+  <view class="joystick-values">
+    <view class="val-item">
+      <text class="val-label">方向</text>
+      <text class="val-num">{{joyX > 0 ? '→' : (joyX < 0 ? '←' : '·')}}</text>
+    </view>
+    <view class="val-item">
+      <text class="val-label">速度</text>
+      <text class="val-num">{{joyY > 0 ? '↑' : (joyY < 0 ? '↓' : '·')}}</text>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,45 @@
+<!--
+  Ackermann-friendly Behavior Tree for navigating through poses.
+  v4: Reverted to standard Nav2 structure to fix second-navigation bug.
+  - v3's top-level ReactiveSequence + Inverter(GoalUpdated) was WRONG:
+    when a NEW goal arrives, GoalUpdated=SUCCESS, Inverter=FAILURE,
+    ReactiveSequence=FAILURE, so the BT immediately fails and the
+    second navigation never starts.
+  - Standard structure: RecoveryNode > PipelineSequence. GoalUpdated is
+    used ONLY in the recovery fallback to exit recovery on new goal.
+  - Replaces Spin with DriveOnHeading (Ackermann can't spin in place)
+  - Adds SmoothPath between planning and control for drivable paths
+  - Uses backup + wait + drive_on_heading for recovery
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+          <RateController hz="0.333">
+            <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
+              <ReactiveSequence>
+                <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.7"/>
+                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              </ReactiveSequence>
+              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </RecoveryNode>
+          </RateController>
+          <SmoothPath unsmoothed_path="{path}" smoothed_path="{smoothed_path}" smoother_id="simple_smoother" max_smoothing_duration="2.0" check_for_collisions="false"/>
+          <RecoveryNode number_of_retries="1" name="FollowPath">
+            <FollowPath path="{smoothed_path}" controller_id="FollowPath"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </PipelineSequence>
+        <ReactiveFallback name="RecoveryFallback">
+          <GoalUpdated/>
+          <RoundRobin name="RecoveryActions">
+            <Sequence name="ClearingActions">
+              <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+              <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </Sequence>
+            <Wait name="WaitRecovery" wait_duration="2"/>
+          </RoundRobin>
+        </ReactiveFallback>
+      </RecoveryNode>
+  </BehaviorTree>
+</root>

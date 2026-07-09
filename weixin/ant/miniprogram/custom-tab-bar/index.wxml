@@ -1,0 +1,8 @@
+<!-- custom-tab-bar/index.wxml -->
+<view class="tab-bar">
+  <view class="tab-item {{selected === index ? 'active' : ''}}"
+    wx:for="{{list}}" wx:key="index"
+    data-index="{{index}}" bindtap="onTab">
+    <text class="tab-text">{{item.text}}</text>
+  </view>
+</view>

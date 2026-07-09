@@ -1,0 +1,52 @@
+# ROS2
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+.eggs/
+*.whl
+
+# WeChat Mini-Program
+node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Build artifacts
+*.o
+*.so
+*.a
+*.ko
+*.obj
+*.elf
+
+# Backup files
+*.bak
+*.bak2
+*.orig
+
+# Compiled protobuf
+*_pb2.py
+
+# Logs
+*.log
+
+# Environment
+.env
+.env.local

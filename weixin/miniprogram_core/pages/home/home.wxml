@@ -1,0 +1,123 @@
+<!-- pages/home/home.wxml -->
+<view class="home-page">
+
+  <!-- 导航栏占位（动态高度避开胶囊） -->
+  <view style="height: {{navHeight || 88}}px;"></view>
+
+  <!-- 未连接态：扫描按钮绝对居中 -->
+  <view class="scan-center" wx:if="{{!connected && !connecting}}">
+    <view class="scan-ring {{scanning ? 'scanning' : ''}}" bindtap="{{scanning ? '' : 'onScan'}}">
+      <view class="scan-inner">
+        <text class="scan-icon">{{scanning ? '○' : '◎'}}</text>
+      </view>
+    </view>
+    <text class="scan-label">{{scanning ? '搜索中' : '扫描设备'}}</text>
+    <text class="scan-sub" wx:if="{{!scanning}}">确保手机与小车在同一网络</text>
+  </view>
+
+  <!-- 连接中态 -->
+  <view class="scan-center" wx:if="{{!connected && connecting}}">
+    <view class="scan-ring scanning">
+      <view class="scan-inner">
+        <view class="connect-spinner"></view>
+      </view>
+    </view>
+    <text class="scan-label">正在连接</text>
+    <text class="scan-sub">{{connectTarget}}:9090</text>
+  </view>
+
+  <!-- 设备列表（扫描出结果后显示） -->
+  <view class="device-list" wx:if="{{!connected && devices.length > 0 && !connecting}}">
+    <view class="device-item" wx:for="{{devices}}" wx:key="ip"
+      data-index="{{index}}" bindtap="onDeviceSelect">
+      <view class="device-dot"></view>
+      <view class="device-info">
+        <text class="device-name">{{item.name}}</text>
+        <text class="device-model">{{item.model}}</text>
+      </view>
+      <text class="device-ip">{{item.ip}}</text>
+    </view>
+  </view>
+
+  <!-- 未发现设备 — 液态玻璃空状态 -->
+  <view class="no-device-card" wx:if="{{!connected && noDevice && !scanning && !connecting}}">
+    <view class="no-device-icon-wrap">
+      <text class="no-device-icon">⊘</text>
+    </view>
+    <text class="no-device-title">未发现设备</text>
+    <text class="no-device-hint">请确保手机与小车在同一 Wi‑Fi 网络</text>
+    <view class="no-device-actions">
+      <view class="no-device-retry" bindtap="onScan">重新扫描</view>
+      <view class="no-device-manual" bindtap="onShowManual">手动输入 IP</view>
+    </view>
+  </view>
+
+  <!-- 上次设备快速重连（未连接 + 未扫描 + 无设备 + 有上次设备） -->
+  <view class="last-device-bar" wx:if="{{!connected && !scanning && !noDevice && !connecting && lastDevice}}">
+    <view class="last-device-inner" bindtap="onReconnectLast">
+      <text class="last-device-label">上次连接</text>
+      <text class="last-device-ip">{{lastDevice.ip}}</text>
+      <text class="last-device-go">→</text>
+    </view>
+  </view>
+
+  <!-- 手动输入 IP 弹窗 -->
+  <view class="manual-overlay" wx:if="{{showManual}}" bindtap="onHideManual">
+    <view class="manual-card" catchtap="">
+      <text class="manual-title">手动连接</text>
+      <text class="manual-hint">输入小车的 IP 地址（需在同一 Wi‑Fi）</text>
+      <input class="manual-input" type="text" placeholder="192.168.x.x" value="{{manualIp}}"
+        bindinput="onIpInput" bindconfirm="onManualConnect" focus="{{showManual}}" />
+      <view class="manual-actions">
+        <view class="manual-cancel" bindtap="onHideManual">取消</view>
+        <view class="manual-confirm" bindtap="onManualConnect">连接</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 已连接态 -->
+  <view class="connected-view" wx:if="{{connected}}">
+    <!-- 顶部状态条（避开右上角胶囊） -->
+    <view class="conn-bar" style="padding-right: {{menuBtnRight + 8}}px;">
+      <view class="conn-dot"></view>
+      <text class="conn-text">已连接</text>
+      <view class="conn-disconnect" bindtap="onDisconnect">断开</view>
+    </view>
+
+    <!-- 数据网格 -->
+    <view class="data-grid">
+      <view class="data-cell full">
+        <view class="data-top">
+          <text class="data-val">{{battery}}%</text>
+          <text class="data-unit">电量</text>
+        </view>
+        <view class="data-bar"><view class="data-bar-fill" style="width:{{battery}}%;"></view></view>
+      </view>
+      <view class="data-cell full">
+        <view class="data-top">
+          <text class="data-val">{{voltage}}</text>
+          <text class="data-unit">电压 V</text>
+        </view>
+      </view>
+      <view class="data-cell full">
+        <view class="data-top">
+          <text class="data-val">{{heading}}°</text>
+          <text class="data-unit">航向</text>
+        </view>
+      </view>
+      <view class="data-cell full">
+        <view class="data-top">
+          <text class="data-val">{{speed}}</text>
+          <text class="data-unit">速度 m/s</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 操作 -->
+    <view class="action-row">
+      <view class="btn-pill" bindtap="onBeep">寻车</view>
+      <view class="btn-danger" bindtap="onEmergencyStop">紧急停车</view>
+    </view>
+  </view>
+
+</view>

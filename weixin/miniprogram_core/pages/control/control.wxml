@@ -1,0 +1,71 @@
+<!-- pages/control/control.wxml -->
+<view class="ctrl-page">
+
+  <!-- 自定义导航占位（动态高度避开胶囊） -->
+  <view style="height: {{navHeight || 88}}px;"></view>
+
+  <!-- 未连接遮罩 -->
+  <view class="mask" wx:if="{{!connected}}">
+    <text class="mask-icon">📡</text>
+    <text class="mask-text">请先在首页连接小车</text>
+    <text class="mask-hint">扫描局域网内的设备后连接</text>
+  </view>
+
+  <!-- 顶部信息（避开右上角胶囊） -->
+  <view class="top-bar" style="padding-right: {{menuBtnRight + 8}}px;">
+    <view class="mode-toggle" bindtap="onModeToggle">
+      <text class="mode-text">{{controlMode === 'joystick' ? '摇杆' : '方向键'}}</text>
+      <text class="mode-switch">切换</text>
+    </view>
+    <view class="live-info">
+      <text class="live-vx">{{currentVx}} m/s</text>
+      <text class="live-steer">{{currentSteer}}°</text>
+    </view>
+  </view>
+
+  <!-- 摇杆 -->
+  <view class="ctrl-area" wx:if="{{controlMode === 'joystick' && connected}}">
+    <joystick sensitivity="1.0" disabled="{{!connected}}" bind:change="onJoystickChange" />
+  </view>
+
+  <!-- 方向键 -->
+  <view class="dpad-area" wx:if="{{controlMode === 'dpad' && connected}}">
+    <view class="dpad">
+      <view class="dpad-row">
+        <view class="dpad-btn {{dpadActive === 'forward' ? 'act' : ''}}" data-dir="forward" bind:touchstart="onDpadDown" bind:touchend="onDpadUp" bind:touchcancel="onDpadUp">▲</view>
+      </view>
+      <view class="dpad-row">
+        <view class="dpad-btn {{dpadActive === 'left' ? 'act' : ''}}" data-dir="left" bind:touchstart="onDpadDown" bind:touchend="onDpadUp" bind:touchcancel="onDpadUp">◀</view>
+        <view class="dpad-center"></view>
+        <view class="dpad-btn {{dpadActive === 'right' ? 'act' : ''}}" data-dir="right" bind:touchstart="onDpadDown" bind:touchend="onDpadUp" bind:touchcancel="onDpadUp">▶</view>
+      </view>
+      <view class="dpad-row">
+        <view class="dpad-btn {{dpadActive === 'backward' ? 'act' : ''}}" data-dir="backward" bind:touchstart="onDpadDown" bind:touchend="onDpadUp" bind:touchcancel="onDpadUp">▼</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 速度档位 -->
+  <view class="speed-section">
+    <view class="speed-labels">
+      <view class="speed-btn {{speedLevelIndex === 0 ? 'act' : ''}}" bindtap="onSpeedLow">
+        <text class="s-label">低速</text>
+        <text class="s-val">0.3</text>
+      </view>
+      <view class="speed-btn {{speedLevelIndex === 1 ? 'act' : ''}}" bindtap="onSpeedMid">
+        <text class="s-label">中速</text>
+        <text class="s-val">0.8</text>
+      </view>
+      <view class="speed-btn {{speedLevelIndex === 2 ? 'act' : ''}}" bindtap="onSpeedHigh">
+        <text class="s-label">高速</text>
+        <text class="s-val">1.5</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 紧急停车 -->
+  <view class="stop-row">
+    <view class="btn-danger stop-btn" bindtap="onEmergencyStop">🛑 紧急停车</view>
+  </view>
+
+</view>

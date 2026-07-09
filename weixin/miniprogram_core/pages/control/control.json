@@ -1,0 +1,7 @@
+{
+  "usingComponents": {
+    "joystick": "/components/joystick/joystick"
+  },
+  "navigationStyle": "custom",
+  "disableScroll": true
+}

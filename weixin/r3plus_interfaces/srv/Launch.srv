@@ -1,0 +1,4 @@
+string name        # 节点名称：base, slam, navigation, follow, gesture, voice, vision
+---
+bool success       # 是否成功
+string message     # 结果描述
