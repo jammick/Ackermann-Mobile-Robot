@@ -1,9 +1,79 @@
 /* 全局样式 — 黑白极简 + 液态玻璃 + 渐变 */
 
+/* ============ 设计 Token（Design Tokens）============ */
 page {
+  /* 色彩 Token */
+  --color-text-primary: #111111;
+  --color-text-secondary: #555555;
+  --color-text-tertiary: #777777;
+  --color-text-disabled: #BBBBBB;
+
+  /* 玻璃材质 Token */
+  --glass-bg-1: rgba(255,255,255,0.35);
+  --glass-bg-2: rgba(255,255,255,0.45);
+  --glass-bg-3: rgba(255,255,255,0.22);
+  --glass-border: rgba(255,255,255,0.40);
+  --glass-border-strong: rgba(255,255,255,0.50);
+  --glass-blur: 28px;
+  --glass-blur-strong: 40px;
+
+  /* 语义色 Token（统一绿色家族） */
+  --color-success: #087a59;
+  --color-success-bg: rgba(8,122,89,0.12);
+  --color-success-bg-light: rgba(8,122,89,0.08);
+  --color-warning: #d9a441;
+  --color-warning-bg: rgba(217,164,65,0.12);
+  --color-danger: #d9404e;
+  --color-danger-bg: rgba(217,64,78,0.12);
+  --color-info: #2166c2;
+
+  /* 深色玻璃渐变 Token */
+  --dark-glass-gradient: linear-gradient(135deg, rgba(30,30,30,0.85), rgba(10,10,10,0.90));
+  --dark-glass-gradient-soft: linear-gradient(135deg, rgba(30,30,30,0.82), rgba(10,10,10,0.88));
+
+  /* 圆角 Token */
+  --radius-pill: 999rpx;
+  --radius-lg: 28rpx;
+  --radius-md: 20rpx;
+  --radius-sm: 12rpx;
+  --radius-circle: 50%;
+
+  /* 字号 Token */
+  --font-size-display: 40rpx;
+  --font-size-title: 34rpx;
+  --font-size-h2: 30rpx;
+  --font-size-body: 28rpx;
+  --font-size-caption: 24rpx;
+  --font-size-min: 22rpx;
+
+  /* 间距 Token（8rpx 网格） */
+  --space-xs: 8rpx;
+  --space-sm: 16rpx;
+  --space-md: 24rpx;
+  --space-lg: 32rpx;
+  --space-xl: 48rpx;
+
+  /* 阴影 Token（玻璃折射统一） */
+  --shadow-glass:
+    inset 0 2rpx 4rpx rgba(255,255,255,0.5),
+    inset 0 -1rpx 2rpx rgba(0,0,0,0.02),
+    0 4rpx 20rpx rgba(0,0,0,0.04);
+  --shadow-glass-elevated:
+    inset 0 2rpx 6rpx rgba(255,255,255,0.6),
+    inset 0 -2rpx 4rpx rgba(0,0,0,0.02),
+    0 8rpx 40rpx rgba(0,0,0,0.06);
+  --shadow-glass-sm:
+    inset 0 1rpx 3rpx rgba(255,255,255,0.4),
+    0 2rpx 12rpx rgba(0,0,0,0.03);
+  --shadow-dark:
+    inset 0 2rpx 4rpx rgba(255,255,255,0.08),
+    inset 0 -2rpx 4rpx rgba(0,0,0,0.3),
+    0 8rpx 32rpx rgba(0,0,0,0.12);
+
+  /* 背景渐变 */
   background: linear-gradient(180deg, #FAFAFA 0%, #EEEEEE 100%);
   background-attachment: fixed;
-  color: #111;
+  color: var(--color-text-primary);
   font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'PingFang SC', sans-serif;
   font-size: 32rpx;
   line-height: 1.6;

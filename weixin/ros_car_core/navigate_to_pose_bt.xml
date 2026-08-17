@@ -10,24 +10,24 @@
       typically finishes in 5-10s)
 
   - Replaces Spin with DriveOnHeading (Ackermann can't spin in place)
+  - SmacPlannerHybrid performs curvature-aware smoothing internally
   - No velocity_smoother (removed from nav2 stack)
 -->
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode number_of_retries="10" name="NavigateRecovery">
-      <Sequence name="NavigateWithReplanning">
-          <RateController hz="1.0" name="RateControllerComputePathToPose">
+    <RecoveryNode number_of_retries="3" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+          <RateController hz="2.0" name="RateControllerComputePathToPose">
             <RecoveryNode number_of_retries="1" name="RecoveryComputePathToPose">
-              <ComputePathToPose goal="{goal}" path="{path}" planner_id="NavFn"/>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
             </RecoveryNode>
           </RateController>
-          <SmoothPath unsmoothed_path="{path}" smoothed_path="{smoothed_path}" smoother_id="simple_smoother" max_smoothing_duration="2.0" check_for_collisions="false"/>
           <RecoveryNode number_of_retries="1" name="RecoveryFollowPath">
-            <FollowPath path="{smoothed_path}" controller_id="FollowPath"/>
+            <FollowPath path="{path}" controller_id="FollowPath"/>
             <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
           </RecoveryNode>
-        </Sequence>
+        </PipelineSequence>
         <ReactiveFallback name="RecoveryFallback">
           <GoalUpdated/>
           <RoundRobin name="RecoveryActions">
@@ -35,13 +35,13 @@
               <ClearEntireCostmap name="ClearLocalCostmap-1" service_name="local_costmap/clear_entirely_local_costmap"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-1" service_name="global_costmap/clear_entirely_global_costmap"/>
               <BackUp name="WallEscape1"/>
-              <Wait name="WaitAfterEscape1" wait_duration="2"/>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
             </Sequence>
             <Sequence name="EscapeAndClear2">
               <ClearEntireCostmap name="ClearLocalCostmap-2" service_name="local_costmap/clear_entirely_local_costmap"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-2" service_name="global_costmap/clear_entirely_global_costmap"/>
               <BackUp name="WallEscape2"/>
-              <Wait name="WaitAfterEscape2" wait_duration="4"/>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
             </Sequence>
           </RoundRobin>
         </ReactiveFallback>

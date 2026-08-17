@@ -2,6 +2,7 @@
 var ros = require('../../utils/rosbridge');
 var storage = require('../../utils/storage');
 var discovery = require('../../utils/discovery');
+var voiceRuntime = require('../../utils/voiceRuntime');
 
 var LISTENER_ID = 'home'; // 监听器唯一标识
 
@@ -116,8 +117,7 @@ Page({
   onUnload: function() {
     ros.removeListener(LISTENER_ID);
     ros.removeStateListener(LISTENER_ID);
-    // 页面被销毁时主动断开连接，释放小车端 rosbridge 资源
-    ros.disconnect();
+    this._disconnectSafely();
   },
 
   /** 从 globalData 刷新首页显示（确保切页回来时数据是最新的） */
@@ -207,12 +207,37 @@ Page({
   },
 
   onDisconnect: function() {
-    ros.disconnect();
+    this._disconnectSafely();
     this.setData({
       connecting: false,
       battery: 0, voltage: '0.00', speed: '0.00',
       heading: '0.0', odomYaw: '0.0'
     });
+  },
+
+  _disconnectSafely: function() {
+    var app = getApp();
+    app.globalData.mapState = {
+      loaded: false, mappingActive: false, mapName: '',
+      localizationReady: false, sessionId: ''
+    };
+    app.globalData.navigating = false;
+    app.globalData.guideStatus = { state: 'idle', index: 0, total: 0, waypointName: '' };
+    if (ros.clearNavigationCache) ros.clearNavigationCache();
+    if (ros.clearVoiceChatCache) ros.clearVoiceChatCache();
+    if (!ros.connected) {
+      ros.disconnect();
+      return;
+    }
+    voiceRuntime.clearGuideContext();
+    var finished = false;
+    var disconnect = function() {
+      if (finished) return;
+      finished = true;
+      ros.disconnect();
+    };
+    ros.stopAllRobotFunctions(disconnect);
+    setTimeout(disconnect, 500);
   },
 
   _onData: function(data) {

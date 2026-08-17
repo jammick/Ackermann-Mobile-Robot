@@ -23,6 +23,11 @@
     </view>
   </view>
 
+  <view class="base-status {{baseReady ? 'ready' : 'preparing'}}">
+    <view class="base-status-dot"></view>
+    <text>{{baseStatus}}</text>
+  </view>
+
   <!-- 摇杆 -->
   <view class="ctrl-area" wx:if="{{controlMode === 'joystick' && connected}}">
     <joystick sensitivity="1.0" disabled="{{!connected}}" bind:change="onJoystickChange" />

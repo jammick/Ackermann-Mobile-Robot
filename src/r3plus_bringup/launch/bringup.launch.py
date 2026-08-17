@@ -37,6 +37,15 @@ def generate_launch_description():
         output='screen',
     )
 
+    # Keep the motor driver single-writer even when navigation, follow,
+    # gesture, voice and the miniprogram are all alive.
+    motion_arbiter = Node(
+        package='yahboomcar_ctrl',
+        executable='motion_arbiter',
+        name='motion_arbiter',
+        output='screen',
+    )
+
     # EKF node: fuses /odom + /imu → /odometry/filtered topic (for Nav2 closed-loop)
     # Note: EKF does NOT publish TF (publish_tf: false). Driver's TF is used instead.
     ekf_node = Node(
@@ -51,6 +60,7 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value=params_file_default),
         DeclareLaunchArgument('use_rviz', default_value='false'),
         robot_state_publisher,
+        motion_arbiter,
         driver_node,
         ekf_node,
     ])

@@ -41,7 +41,8 @@ def generate_launch_description():
                        'waypoint_follower']
 
     remappings = [('/tf', 'tf'),
-                  ('/tf_static', 'tf_static')]
+                  ('/tf_static', 'tf_static'),
+                  ('/cmd_vel', '/cmd_vel_nav')]
 
     param_substitutions = {
         'use_sim_time': use_sim_time,
@@ -90,7 +91,6 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
-                # NO remapping: controller publishes directly to /cmd_vel
                 remappings=remappings),
             Node(
                 package='nav2_smoother',

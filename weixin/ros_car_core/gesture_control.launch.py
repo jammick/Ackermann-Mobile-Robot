@@ -8,15 +8,14 @@ gesture_control.launch.py — 手势控制模式
     → mono2d_body_detection (人体+手部检测, BPU)
     → hand_lmk_detection (手部21关键点, BPU)
     → hand_gesture_detection (手势分类)
-    → gesture_control (手势→cmd_vel)
+    → gesture_remap (手势→cmd_vel)
 
 支持手势:
-  Okay (唤醒) → 激活控制
-  Awesome/666 → 前进
-  Victory/Yeah → 后退
+  ThumbUp → 前进
+  Palm → 后退
   ThumbRight  → 右转
   ThumbLeft   → 左转
-  Palm (重置) → 停车
+  Mute → 停车
 
 与导航/跟随模式互斥
 
@@ -183,24 +182,25 @@ def generate_launch_description():
             {'ai_msg_pub_topic_name': '/hobot_hand_gesture_detection'},
             {'ai_msg_sub_topic_name': '/hobot_hand_lmk_detection'},
             {'is_dynamic_gesture': False},
-            {'time_interval_sec': 0.25},
+            {'time_interval_sec': 0.10},
         ],
         arguments=['--ros-args', '--log-level', 'error'],
     )
 
-    # ---- 7. 手势控制 → cmd_vel ----
-    # 参数恢复为与原始 Yahboom 一致，只做适度优化
+    # ---- 7. Custom gesture mapping → cmd_vel ----
     gesture_ctrl_node = Node(
-        package='gesture_control',
-        executable='gesture_control',
+        package='yahboomcar_ctrl',
+        executable='gesture_remap',
+        name='gesture_remap',
         output='screen',
         parameters=[
-            {'ai_msg_sub_topic_name': '/hobot_hand_gesture_detection'},
-            {'twist_pub_topic_name': '/cmd_vel'},
-            {'activate_wakeup_gesture': 0},       # 0=无需Okay唤醒，直接响应所有手势(与原始一致)
-            {'track_serial_lost_num_thr': 100},   # 原始值100，适中
-            {'move_step': 0.5},                   # 原始值0.5
-            {'rotate_step': 0.5},                 # 原始值0.5
+            {'input_topic': '/hobot_hand_gesture_detection'},
+            {'output_topic': '/cmd_vel_gesture'},
+            {'move_speed': 0.5},
+            {'turn_speed': 0.5},
+            {'hold_frames': 2},
+            {'lost_timeout': 0.6},
+            {'min_confidence': 0.0},
         ],
         arguments=['--ros-args', '--log-level', 'warn'],
     )
@@ -212,7 +212,7 @@ def generate_launch_description():
         set_qos_from_xml,
         # 底盘驱动 (voice互斥, 接管串口)
         r3plus_launch,
-        # 手势管线 (astra_camera → image_to_compressed → hobot_codec → mono2d → hand_lmk → hand_gesture → gesture_control)
+        # Gesture pipeline ending in the project-specific remap node.
         camera_node,
         shm_node,
         img_to_compressed_node,

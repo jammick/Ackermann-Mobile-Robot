@@ -14,6 +14,8 @@ Page({
     currentVx: '0.00',
     currentSteer: '0.0',
     dpadActive: '',
+    baseReady: false,
+    baseStatus: '等待连接',
     navHeight: 88,
     menuBtnRight: 110
   },
@@ -21,6 +23,10 @@ Page({
   _lastSendTime: 0,
   _dpadTimer: null,
   _navigationActive: false, // 是否有导航目标在执行
+  _pendingMotion: null,
+  _manualTakeoverActive: false,
+  _ensureBaseGeneration: 0,
+  _pageVisible: false,
 
   onLoad: function() {
     var app = getApp();
@@ -47,7 +53,12 @@ Page({
 
   onShow: function() {
     var self = this;
-    this.setData({ connected: ros.connected });
+    this._pageVisible = true;
+    this.setData({
+      connected: ros.connected,
+      baseReady: ros.connected,
+      baseStatus: ros.connected ? '底盘可控制' : '等待连接'
+    });
 
     // 🔧 从 globalData 读取导航状态（跨页面同步）
     this._navigationActive = getApp().globalData.navigating || false;
@@ -58,7 +69,13 @@ Page({
     }
 
     ros.addStateListener(LISTENER_ID, function(s) {
-      self.setData({ connected: s === 'ready' });
+      var connected = s === 'ready';
+      self.setData({
+        connected: connected,
+        baseReady: connected,
+        baseStatus: connected ? '底盘可控制' : '等待连接'
+      });
+      if (connected) self._ensureBase(0);
     });
 
     // 注册数据监听器（多监听器模式）
@@ -76,9 +93,12 @@ Page({
     if (typeof this.getTabBar === 'function' && this.getTabBar()) {
       this.getTabBar().setData({ selected: 1 });
     }
+    if (ros.connected) this._ensureBase(0);
   },
 
   onHide: function() {
+    this._pageVisible = false;
+    this._ensureBaseGeneration++;
     ros.removeListener(LISTENER_ID);
     ros.removeStateListener(LISTENER_ID);
     ros.unsubscribeNavStatus();
@@ -86,6 +106,8 @@ Page({
   },
 
   onUnload: function() {
+    this._pageVisible = false;
+    this._ensureBaseGeneration++;
     ros.removeListener(LISTENER_ID);
     ros.removeStateListener(LISTENER_ID);
     ros.unsubscribeNavStatus();
@@ -99,8 +121,7 @@ Page({
 
     // 摇杆归零（松手）→ 发送停车 + 通知用户控制结束
     if (Math.abs(x) < 0.01 && Math.abs(y) < 0.01) {
-      ros.emergencyStop();
-      ros.publishUserControl('idle');
+      this._stop();
       this.setData({ currentVx: '0.00', currentSteer: '0.0' });
       return;
     }
@@ -115,12 +136,6 @@ Page({
     var m = ackermann.joystickToMotion(x, y, p);
     this.setData({ currentVx: m.vx.toFixed(2), currentSteer: m.steer.toFixed(1) });
     this._throttled(m.vx, m.steer, m.omega);
-
-    // 通知语音/跟随节点：用户正在手动控制，暂停自动运动指令
-    ros.publishUserControl('active');
-
-    // 手动控制时取消导航目标（避免与导航冲突）
-    this._cancelNavigationIfActive();
   },
 
   // 方向键
@@ -131,15 +146,11 @@ Page({
     var m = ackermann.dpadToMotion(dir, this.data.currentSpeedLimit);
     this.setData({ currentVx: m.vx.toFixed(2), currentSteer: m.steer.toFixed(1) });
     var self = this;
-    ros.sendMotion(m.vx, m.steer, m.omega);
+    this._requestMotion(m.vx, m.steer, m.omega);
     clearInterval(this._dpadTimer);
-    this._dpadTimer = setInterval(function() { ros.sendMotion(m.vx, m.steer, m.omega); }, SEND_INTERVAL);
-
-    // 通知语音节点：用户正在手动控制
-    ros.publishUserControl('active');
-
-    // 手动控制时取消导航目标
-    this._cancelNavigationIfActive();
+    this._dpadTimer = setInterval(function() {
+      self._requestMotion(m.vx, m.steer, m.omega);
+    }, SEND_INTERVAL);
   },
 
   onDpadUp: function() {
@@ -179,21 +190,68 @@ Page({
   _cancelNavigationIfActive: function() {
     if (this._navigationActive) {
       ros.cancelNavigation();
-      ros.sendUserIdle();
       this._navigationActive = false;
       getApp().globalData.navigating = false;
     }
+  },
+
+  _ensureBase: function(attempt) {
+    if (!this._pageVisible || !ros.connected) return;
+    var self = this;
+    this.setData({ baseReady: true, baseStatus: '底盘可控制' });
+    ros.ensureBase(function(res) {
+      if (!self._pageVisible || !ros.connected) return;
+      var values = res && (res.values || res);
+      var success = !!(values && values.success);
+      if (success) {
+        self.setData({ baseReady: true, baseStatus: '底盘已就绪' });
+        var pending = self._pendingMotion;
+        self._pendingMotion = null;
+        if (pending) {
+          ros.sendMotion(pending.vx, pending.steer, pending.omega);
+        }
+        return;
+      }
+      if (attempt < 1) {
+        setTimeout(function() {
+          if (self._pageVisible && ros.connected) self._ensureBase(attempt + 1);
+        }, 1000);
+        return;
+      }
+      self.setData({ baseReady: true, baseStatus: '底盘可控制' });
+    });
+  },
+
+  _activateManualTakeover: function() {
+    if (this._manualTakeoverActive) return;
+    this._manualTakeoverActive = true;
+    ros.publishUserControl('active');
+    ros.stopFeature('follow');
+    ros.stopFeature('gesture');
+    this._cancelNavigationIfActive();
+  },
+
+  _requestMotion: function(vx, steer, omega) {
+    if (!ros.connected) return;
+    // Touch/joystick release events also pass through this method with zero
+    // values. They must not repeatedly stop follow and gesture modes.
+    if (Math.abs(vx) > 0.01 || Math.abs(omega) > 0.02) {
+      this._activateManualTakeover();
+    }
+    ros.sendMotion(vx, steer, omega);
   },
 
   _throttled: function(vx, steer, omega) {
     var now = Date.now();
     if (now - this._lastSendTime < SEND_INTERVAL) return;
     this._lastSendTime = now;
-    ros.sendMotion(vx, steer, omega);
+    this._requestMotion(vx, steer, omega);
   },
 
   _stop: function() {
     clearInterval(this._dpadTimer);
+    this._pendingMotion = null;
+    this._manualTakeoverActive = false;
     if (ros.connected) {
       ros.emergencyStop();
       // 通知语音节点：用户停止手动控制，语音运动指令可以恢复

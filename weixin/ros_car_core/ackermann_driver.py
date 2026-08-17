@@ -201,24 +201,39 @@ class R3PlusDriver(Node):
             if abs(omega) > max_omega:
                 omega = math.copysign(max_omega, omega)
 
-        # *** Ackermann constraint: MCU stops when V_x == 0 ***
-        # Only force a minimum forward speed when the intent is NOT to reverse.
-        # If vx < 0 (reverse intent), honor it with min reverse speed so the MCU keeps
-        # moving backward while steering. Otherwise the old code converted every
-        # reverse+steer command into forward motion, preventing wall escape.
-        if abs(vx) < self.reverse_min_vx and omega != 0.0:
-            if vx < 0:
-                min_vx = -self.reverse_min_vx
-                steer_deg = math.degrees(math.atan2(omega * self.wheelbase, -self.reverse_min_vx))
-            else:
-                min_vx = self.reverse_min_vx
-                steer_deg = math.degrees(math.atan2(omega * self.wheelbase, self.reverse_min_vx))
+        # *** MCU steering mode selection ***
+        #
+        # V_z mode (V_y=0): MCU computes steer = atan2(V_z, V_x).
+        #   Works correctly only when V_x > 0 (forward).
+        #   When V_x < 0 (reverse), atan2(V_z, negative) maps into the wrong
+        #   quadrant — e.g. atan2(0, -150) ≈ ±180°, causing max left/right steer
+        #   even on a straight reverse command.
+        #
+        # V_y mode (V_y != 0): MCU uses V_y directly as the servo angle.
+        #   Must be used for ALL reverse motion to bypass the broken atan2 path.
+        if vx < 0:
+            cmd_vx = vx if abs(vx) >= self.reverse_min_vx else -self.reverse_min_vx
+            steer_deg = math.degrees(
+                math.atan2(omega * self.wheelbase, abs(cmd_vx)))
+            steer_deg = max(min(steer_deg, self.steer_limit), -self.steer_limit)
+            # The MCU direct-servo convention is opposite to ROS angular.z
+            # while reversing. Convert only this hardware-facing branch.
+            steer_command = 0.001 if abs(steer_deg) < 1e-6 else -steer_deg / 1000.0
+            try:
+                self.bot.set_car_motion(cmd_vx, steer_command, 0)
+            except (OSError, AttributeError):
+                pass
+        elif abs(vx) < self.reverse_min_vx and omega != 0.0:
+            steer_deg = math.degrees(
+                math.atan2(omega * self.wheelbase, self.reverse_min_vx))
             steer_deg = max(min(steer_deg, self.steer_limit), -self.steer_limit)
             try:
-                self.bot.set_car_motion(min_vx, steer_deg, 0)
+                self.bot.set_car_motion(
+                    self.reverse_min_vx, steer_deg / 1000.0, 0)
             except (OSError, AttributeError):
                 pass
         else:
+            # Normal forward motion: use V_z mode, MCU computes steer internally.
             try:
                 self.bot.set_car_motion(vx, 0, omega)
             except (OSError, AttributeError):

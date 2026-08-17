@@ -28,6 +28,7 @@ import tty
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist
+from std_msgs.msg import String
 
 
 SPEED_MIN  = 0.1
@@ -59,7 +60,8 @@ MOVE_MAP = {
 class KeyboardTeleop(Node):
     def __init__(self):
         super().__init__('keyboard_teleop')
-        self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
+        self.pub = self.create_publisher(Twist, '/cmd_vel_manual', 10)
+        self.user_control_pub = self.create_publisher(String, '/user_control', 10)
         self.settings = termios.tcgetattr(sys.stdin)
 
         self._max_speed = 0.5           # user-adjustable target (m/s)
@@ -83,6 +85,11 @@ class KeyboardTeleop(Node):
     def set_target(self, x, th):
         self._target_speed = x * self._max_speed
         self._target_steer = th * STEER_MAX
+
+    def publish_user_control(self, active):
+        message = String()
+        message.data = 'active' if active else 'idle'
+        self.user_control_pub.publish(message)
 
     def adjust_speed(self, delta):
         self._max_speed = max(SPEED_MIN, min(SPEED_MAX, self._max_speed + delta))
@@ -165,7 +172,9 @@ def main(args=None):
                     (x, th) = (0, 0)
 
             node.set_target(x, th)
-            node.pub.publish(node.build_cmd())
+            command = node.build_cmd()
+            node.publish_user_control(abs(command.linear.x) > 0.01 or abs(command.angular.z) > 0.01)
+            node.pub.publish(command)
             rclpy.spin_once(node, timeout_sec=0.005)
 
             now = time.time()
@@ -183,6 +192,7 @@ def main(args=None):
         pass
     finally:
         node.pub.publish(Twist())
+        node.publish_user_control(False)
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, node.settings)
         node.destroy_node()
         rclpy.shutdown()

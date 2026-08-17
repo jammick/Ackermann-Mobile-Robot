@@ -26,7 +26,7 @@
 
   <!-- 导航模式说明 -->
   <view class="mode-guide" wx:if="{{mode === 'nav' && !mapLoaded && connected}}">
-    <view class="guide-title">🧭 导航使用条件</view>
+    <view class="guide-title">{{navLoadState === 'starting' ? '导航启动中' : '🧭 导航使用条件'}}</view>
     <view class="guide-item">
       <text class="guide-num">1</text>
       <text class="guide-text">小车需已启动导航节点（Nav2）</text>
@@ -85,15 +85,19 @@
       <!-- 地图未加载提示（建图模式由 Canvas 渲染器显示等待提示） -->
       <view class="map-empty" wx:if="{{!mapLoaded && !mappingActive}}">
         <text class="map-empty-icon">🗺️</text>
-        <text class="map-empty-text" wx:if="{{connected && mode === 'nav'}}">请加载地图开始导航</text>
+        <text class="map-empty-text" wx:if="{{connected && mode === 'nav' && navLoadState === 'starting'}}">导航启动中，等待地图数据...</text>
+        <text class="map-empty-text" wx:elif="{{connected && mode === 'nav'}}">请加载地图开始导航</text>
         <text class="map-empty-text" wx:elif="{{connected}}">等待地图数据...</text>
         <text class="map-empty-text" wx:else>请先连接小车</text>
         <text class="map-empty-hint" wx:if="{{connected && mode === 'nav'}}">点击下方「📂 地图」加载已保存的地图</text>
       </view>
 
       <!-- 悬浮按钮：保存当前点位 -->
-      <view class="fab-save-point" bindtap="onShowAdd" wx:if="{{mapLoaded && !mappingActive}}">
+      <view class="fab-save-point" bindtap="onShowAdd" wx:if="{{mapLoaded && (mode === 'nav' || mappingActive)}}">
         <text>📌</text>
+      </view>
+      <view class="localization-pick-banner" wx:if="{{localizationPickMode}}">
+        长按地图选择固定定位点
       </view>
     </view>
 
@@ -111,11 +115,18 @@
       <view class="tool-btn" bindtap="onShowMapPicker">
         <text>📂 地图</text>
       </view>
+      <view class="tool-btn {{localizationStatus === 'ready' ? 'tool-btn-active' : ''}}"
+        bindtap="onShowLocalizationConfirm" wx:if="{{mode === 'nav' && currentMapName}}">
+        <text>{{localizationStatus === 'ready' ? '✓ 已定位' : (localizationStatus === 'locating' ? '定位收敛中' : (localizationStatus === 'recovery' ? '重新定位' : '◎ 定位'))}}</text>
+      </view>
       <view class="tool-btn" bindtap="onClearTrail">
         <text>🧹 轨迹</text>
       </view>
       <view class="tool-btn" bindtap="onShowWaypointList">
         <text>⚙️ 管理</text>
+      </view>
+      <view class="tool-btn" bindtap="onShowRoutes" wx:if="{{mode === 'nav'}}">
+        <text>▶ 导览</text>
       </view>
     </view>
 
@@ -125,6 +136,26 @@
       <text class="map-info-text nav-active-text" wx:if="{{navigating}}">🚗 导航中</text>
       <text class="map-info-text" wx:elif="{{mappingActive}}">📡 实时更新中</text>
       <text class="map-info-text" wx:else>📍 ({{currentX}}, {{currentY}}) θ={{currentYaw}}°</text>
+    </view>
+
+    <view class="tour-running" wx:if="{{guideVisible}}">
+      <view class="tour-running-main">
+        <view class="tour-running-copy">
+          <text class="tour-running-state">{{guideStatus.label}}</text>
+          <text class="tour-running-name">{{guideStatus.waypointName || '导览任务'}}</text>
+        </view>
+        <text class="tour-running-progress">{{guideStatus.displayIndex}} / {{guideStatus.total}}</text>
+      </view>
+      <text class="tour-running-reason" wx:if="{{guideStatus.reason}}">{{guideStatus.reason}}</text>
+      <view class="tour-running-actions">
+        <view class="tour-action" bindtap="onGuidePause"
+          wx:if="{{guideStatus.state === 'starting' || guideStatus.state === 'navigating' || guideStatus.state === 'explaining'}}">暂停</view>
+        <view class="tour-action tour-action-primary" bindtap="onGuideResume" wx:if="{{guideStatus.state === 'paused'}}">继续</view>
+        <view class="tour-action tour-action-primary" bindtap="onGuideRetry" wx:if="{{guideStatus.state === 'failed'}}">重试</view>
+        <view class="tour-action tour-action-primary" bindtap="onGuideNext" wx:if="{{guideStatus.state === 'waiting_next'}}">前往下一站</view>
+        <view class="tour-action" bindtap="onGuideSkip" wx:if="{{guideStatus.total > 1 && guideStatus.state !== 'waiting_next'}}">跳过本站</view>
+        <view class="tour-action tour-action-danger" bindtap="onGuideStop">停止</view>
+      </view>
     </view>
 
     <!-- 点位快捷面板（导航模式，地图下方空白区域） -->
@@ -138,16 +169,16 @@
       </view>
       <scroll-view class="wp-inline-scroll" scroll-x="true" wx:if="{{waypoints.length > 0}}">
         <view class="wp-inline-cards">
-          <view class="wp-inline-card {{item.isStartPose ? 'wp-inline-card-start' : ''}}" wx:for="{{waypoints}}" wx:key="id">
+          <view class="wp-inline-card {{item.needsCalibration ? 'wp-card-calibration' : ''}}" wx:for="{{waypoints}}" wx:key="id">
             <view class="wp-inline-card-top">
               <text class="wp-inline-card-icon">{{item.icon}}</text>
               <text class="wp-inline-card-name">{{item.name}}</text>
-              <text class="wp-inline-card-start-badge" wx:if="{{item.isStartPose}}">起点</text>
+              <text class="wp-explain-badge" wx:if="{{item.hasExplain}}">讲解</text>
+              <text class="wp-calibration-badge" wx:if="{{item.needsCalibration}}">待校准</text>
             </view>
             <view class="wp-inline-card-btns">
               <view class="wp-inline-card-go" data-index="{{index}}" bindtap="onGoTo">前往</view>
-              <view class="wp-inline-card-locate" wx:if="{{item.isStartPose}}" data-index="{{index}}" catchtap="onLocateStart">📍定位</view>
-              <view class="wp-inline-card-setstart {{item.isStartPose ? 'wp-inline-card-setstart-active' : ''}}" wx:else data-index="{{index}}" catchtap="onSetStartPose">📍</view>
+              <view class="wp-inline-card-setstart" data-index="{{index}}" catchtap="onEditWaypoint">编辑</view>
             </view>
           </view>
         </view>
@@ -165,15 +196,16 @@
     <view class="mapping-joystick">
       <joystick sensitivity="1.0" disabled="{{!connected}}" bind:change="onMappingJoystickChange" />
     </view>
-    <!-- 停止建图 -->
+    <!-- 建图操作 -->
     <view class="mapping-stop-wrap">
+      <view class="btn btn-outline mapping-action" bindtap="onShowAdd">保存点位</view>
       <view class="btn btn-danger mapping-stop" bindtap="onModeNav">⏹ 停止建图</view>
     </view>
   </view>
 
   <!-- 点位列表弹窗（半屏，地图保持可见） -->
   <view class="wp-modal-mask" wx:if="{{showWaypointList}}" bindtap="onHideWaypointList">
-    <view class="wp-modal-box" catchtap="">
+    <view class="wp-modal-box" catchtap="onModalContentTap">
       <view class="wp-modal-header">
         <text class="wp-modal-title">📋 点位列表</text>
         <view class="wp-modal-close" bindtap="onHideWaypointList">✕</view>
@@ -188,17 +220,18 @@
       </view>
       <!-- 点位列表 -->
       <scroll-view class="wp-modal-list" scroll-y="true">
-        <view class="wp-modal-item {{item.isStartPose ? 'wp-modal-item-start' : ''}}" wx:for="{{waypoints}}" wx:key="id">
+        <view class="wp-modal-item {{item.needsCalibration ? 'wp-card-calibration' : ''}}" wx:for="{{waypoints}}" wx:key="id">
           <view class="wp-modal-item-left">
             <text class="wp-modal-item-icon">{{item.icon}}</text>
             <view class="wp-modal-item-info">
-              <text class="wp-modal-item-name">{{item.name}}{{item.isStartPose ? ' 📍' : ''}}</text>
+              <text class="wp-modal-item-name">{{item.name}}</text>
               <text class="wp-modal-item-coords">({{item.xStr}}, {{item.yStr}}) θ={{item.yawStr}}°</text>
+              <text class="wp-modal-item-explain" wx:if="{{item.hasExplain}}">已配置讲解</text>
+              <text class="wp-modal-item-warning" wx:if="{{item.needsCalibration}}">待重新采集位置</text>
             </view>
           </view>
           <view class="wp-modal-item-btns">
-            <view class="wp-modal-item-locate-btn" wx:if="{{item.isStartPose}}" data-index="{{index}}" bindtap="onLocateStart">📍定位</view>
-            <view class="wp-modal-item-start-btn {{item.isStartPose ? 'wp-modal-item-start-active' : ''}}" wx:else data-index="{{index}}" bindtap="onSetStartPose">📍</view>
+            <view class="wp-modal-item-edit" data-index="{{index}}" bindtap="onEditWaypoint">编辑</view>
             <view class="wp-modal-item-go" data-index="{{index}}" bindtap="onGoTo">前往</view>
             <view class="wp-modal-item-del" data-index="{{index}}" bindtap="onDelete">删除</view>
           </view>
@@ -211,9 +244,67 @@
     </view>
   </view>
 
+  <!-- 导览路线列表 -->
+  <view class="modal-mask" wx:if="{{showRouteList}}" bindtap="onHideRoutes">
+    <view class="modal-box tour-modal" catchtap="onModalContentTap">
+      <view class="tour-modal-header">
+        <text class="modal-title">导览路线</text>
+        <view class="tour-create-btn" bindtap="onNewRoute">＋ 新建</view>
+      </view>
+      <scroll-view class="tour-route-list" scroll-y="true">
+        <view class="tour-route-item" wx:for="{{tourRoutes}}" wx:key="id">
+          <view class="tour-route-info">
+            <text class="tour-route-name">{{item.name}}</text>
+            <text class="tour-route-points">{{item.pointNames || '暂无点位'}}</text>
+          </view>
+          <view class="tour-route-actions">
+            <view class="tour-route-btn tour-route-start" data-index="{{index}}" bindtap="onStartRoute">开始</view>
+            <view class="tour-route-btn" data-index="{{index}}" bindtap="onEditRoute">编辑</view>
+            <view class="tour-route-btn tour-route-delete" data-index="{{index}}" bindtap="onDeleteRoute">删除</view>
+          </view>
+        </view>
+        <view class="wp-modal-empty" wx:if="{{tourRoutes.length === 0}}">
+          <text class="wp-modal-empty-text">暂无导览路线</text>
+          <text class="wp-modal-empty-hint">新建路线并按顺序选择点位</text>
+        </view>
+      </scroll-view>
+      <view class="modal-btns">
+        <view class="btn btn-ghost" bindtap="onHideRoutes">关闭</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 导览路线编辑 -->
+  <view class="modal-mask form-modal-mask" wx:if="{{showRouteEditor}}" catchtap="onModalMaskTap">
+    <view class="modal-box form-modal-box tour-modal tour-editor" catchtap="onModalContentTap">
+      <text class="modal-title">{{editingRouteId ? '编辑路线' : '新建路线'}}</text>
+      <input class="modal-input" placeholder="路线名称，例如：一号展厅" value="{{routeName}}" bindinput="onRouteNameInput" maxlength="40" />
+      <text class="field-error" wx:if="{{routeNameError}}">{{routeNameError}}</text>
+      <scroll-view class="tour-point-list" scroll-y="true">
+        <view class="tour-point-row {{item.selected ? 'selected' : ''}}" wx:for="{{routeEditorPoints}}" wx:key="id">
+          <view class="tour-point-select" data-index="{{index}}" bindtap="onToggleRoutePoint">
+            <text class="tour-point-order">{{item.selected ? item.order : '＋'}}</text>
+            <view class="tour-point-copy">
+              <text class="tour-point-name">{{item.icon}} {{item.name}}</text>
+              <text class="tour-point-meta">{{item.needsCalibration ? '待校准' : (item.hasExplain ? '含讲解' : '无讲解')}}</text>
+            </view>
+          </view>
+          <view class="tour-order-actions" wx:if="{{item.selected}}">
+            <view class="tour-order-btn" data-index="{{index}}" bindtap="onRoutePointUp">↑</view>
+            <view class="tour-order-btn" data-index="{{index}}" bindtap="onRoutePointDown">↓</view>
+          </view>
+        </view>
+      </scroll-view>
+      <view class="modal-btns">
+        <view class="btn btn-ghost" bindtap="onHideRouteEditor">取消</view>
+        <view class="btn btn-primary {{routeNameError ? 'disabled' : ''}}" bindtap="onSaveRoute">保存路线</view>
+      </view>
+    </view>
+  </view>
+
   <!-- 地图选择弹窗 -->
   <view class="modal-mask" wx:if="{{showMapPicker}}" bindtap="onHideMapPicker">
-    <view class="modal-box map-picker-box" catchtap="">
+    <view class="modal-box map-picker-box" catchtap="onModalContentTap">
       <text class="modal-title">📂 已保存的地图</text>
       <view class="map-list">
         <view class="map-item" wx:for="{{mapList}}" wx:key="id">
@@ -229,37 +320,85 @@
         </view>
       </view>
       <view class="modal-btns">
+        <view class="btn btn-ghost" bindtap="onRefreshMapList">刷新</view>
         <view class="btn btn-ghost" bindtap="onHideMapPicker">关闭</view>
       </view>
     </view>
   </view>
 
   <!-- 添加点位弹窗 -->
-  <view class="modal-mask" wx:if="{{showAdd}}" bindtap="onHideAdd">
-    <view class="modal-box" catchtap="">
-      <text class="modal-title">保存点位</text>
+  <view class="modal-mask form-modal-mask" wx:if="{{showAdd}}" catchtap="onModalMaskTap">
+    <view class="modal-box form-modal-box waypoint-editor" catchtap="onModalContentTap">
+      <text class="modal-title">{{editingWaypointId ? '编辑点位' : '保存点位'}}</text>
       <view class="icon-row">
         <view class="icon-item {{selectedIcon === icon ? 'act' : ''}}" wx:for="{{icons}}" wx:key="*this" data-index="{{index}}" bindtap="onIconSelect">
           <text>{{icon}}</text>
         </view>
       </view>
-      <input class="modal-input" placeholder="输入点位名称" value="{{newName}}" bindinput="onNameInput" focus="{{showAdd}}" />
-      <view class="modal-pose">坐标: ({{currentX}}, {{currentY}}) θ={{currentYaw}}°</view>
+      <input class="modal-input" placeholder="输入点位名称" value="{{newName}}" bindinput="onNameInput" />
+      <text class="field-error" wx:if="{{waypointNameError}}">{{waypointNameError}}</text>
+      <textarea class="modal-textarea" placeholder="讲解内容（选填，到达后自动播报）" value="{{newExplainText}}" bindinput="onExplainInput" maxlength="2000" auto-height="false" adjust-position="{{true}}" cursor-spacing="24" />
+      <view class="modal-text-count">{{newExplainText.length || 0}} / 2000</view>
+      <view class="modal-pose">坐标: {{waypointPoseText}}</view>
+      <view class="yaw-editor">
+        <view class="yaw-editor-label"><text>到点朝向</text><text>{{waypointYawDeg}}°</text></view>
+        <slider min="-180" max="180" step="1" value="{{waypointYawDeg}}" activeColor="#15966b" bindchange="onWaypointYawChange" />
+      </view>
+      <view class="calibration-warning" wx:if="{{editingWaypointNeedsCalibration}}">
+        该点位来自旧坐标链路，请将小车移动到实际位置后重新采集。
+      </view>
       <view class="modal-btns">
         <view class="btn btn-ghost" bindtap="onHideAdd">取消</view>
-        <view class="btn btn-primary" bindtap="onSave">保存</view>
+        <view class="btn btn-outline" bindtap="onRecalibrateWaypoint" wx:if="{{editingWaypointNeedsCalibration}}">重新采集</view>
+        <view class="btn btn-primary {{waypointNameError ? 'disabled' : ''}}" bindtap="onSave">保存</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 建图起点定位确认 -->
+  <view class="modal-mask form-modal-mask" wx:if="{{showLocalizationConfirm}}" catchtap="onModalMaskTap">
+    <view class="modal-box form-modal-box localization-modal" catchtap="onModalContentTap">
+      <text class="modal-title">建图起点定位</text>
+      <text class="localization-copy">请将小车放回这张地图开始建图时的位置，并保持相同方向。</text>
+      <text class="localization-copy" wx:if="{{localizationStatus === 'recovery'}}">请使用遥控让小车缓慢前后移动约 0.3 米，再重新定位。</text>
+      <text class="localization-copy" wx:if="{{localizationStatus === 'failed'}}">定位尚未收敛，请检查地图、激光和车辆摆放。</text>
+      <view class="localization-pose" wx:if="{{localizationPose}}">
+        <text>{{localizationPose.sourceLabel}}</text>
+        <text>({{localizationPose.xStr}}, {{localizationPose.yStr}}) θ={{localizationPose.yawStr}}°</text>
+      </view>
+      <view class="localization-link" bindtap="onStartLocalizationPick">特殊地图手动修正</view>
+      <view class="modal-btns">
+        <view class="btn btn-ghost" bindtap="onHideLocalizationConfirm">稍后</view>
+        <view class="btn btn-primary" bindtap="onConfirmLocalization">已放回起点，开始定位</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 固定定位点方向编辑 -->
+  <view class="modal-mask form-modal-mask" wx:if="{{showLocalizationEditor}}" catchtap="onModalMaskTap">
+    <view class="modal-box form-modal-box localization-modal" catchtap="onModalContentTap">
+      <text class="modal-title">设置固定定位点</text>
+      <view class="localization-pose">坐标: ({{localizationX}}, {{localizationY}})</view>
+      <view class="yaw-editor">
+        <view class="yaw-editor-label"><text>车辆摆放方向</text><text>{{localizationYawDeg}}°</text></view>
+        <slider min="-180" max="180" step="1" value="{{localizationYawDeg}}" activeColor="#15966b" bindchange="onLocalizationYawChange" />
+      </view>
+      <view class="modal-btns">
+        <view class="btn btn-ghost" bindtap="onHideLocalizationEditor">取消</view>
+        <view class="btn btn-primary" bindtap="onSaveLocalization">保存定位点</view>
       </view>
     </view>
   </view>
 
   <!-- 保存地图弹窗 -->
-  <view class="modal-mask" wx:if="{{showSaveMap}}" bindtap="">
-    <view class="modal-box" catchtap="">
+  <view class="modal-mask" wx:if="{{showSaveMap}}" catchtap="onModalMaskTap">
+    <view class="modal-box" catchtap="onModalContentTap">
       <text class="modal-title">保存地图</text>
       <input class="modal-input" placeholder="输入地图名称" value="{{newMapName}}" bindinput="onSaveMapInput" focus="{{showSaveMap}}" />
+      <text class="field-error" wx:if="{{mapNameError}}">{{mapNameError}}</text>
       <view class="modal-btns">
         <view class="btn btn-ghost" bindtap="onSaveMapCancel">取消</view>
-        <view class="btn btn-primary" bindtap="onSaveMapConfirm">保存</view>
+        <view class="btn btn-primary {{mapNameError ? 'disabled' : ''}}" bindtap="onSaveMapConfirm">保存</view>
       </view>
     </view>
   </view>

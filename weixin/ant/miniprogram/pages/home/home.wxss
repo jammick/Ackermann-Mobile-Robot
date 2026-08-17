@@ -80,9 +80,9 @@
 
 .scan-icon {
   font-size: 108rpx;
-  color: #111;
+  color: #000;
   line-height: 1;
-  opacity: 0.7;
+  opacity: 0.75;
 }
 .scan-ring.scanning .scan-icon {
   opacity: 0.35;
@@ -582,6 +582,23 @@
     inset 0 2rpx 4rpx rgba(255,255,255,0.5),
     inset 0 -1rpx 2rpx rgba(0,0,0,0.02),
     0 4rpx 20rpx rgba(0,0,0,0.04);
+  transition: all 200ms ease;
+}
+.data-cell:active {
+  transform: scale(0.99);
+  background: rgba(255,255,255,0.45);
+}
+/* 首项核心指标强化（电量） */
+.data-cell:first-child {
+  background: rgba(255,255,255,0.45);
+  box-shadow:
+    inset 0 2rpx 6rpx rgba(255,255,255,0.6),
+    inset 0 -1rpx 2rpx rgba(0,0,0,0.02),
+    0 6rpx 24rpx rgba(0,0,0,0.05);
+}
+.data-cell:first-child .data-val {
+  font-size: 48rpx;
+  font-weight: 400;
 }
 .data-cell.full {
   width: 100%;

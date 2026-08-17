@@ -17,6 +17,8 @@ def launch_setup(context, *args, **kwargs):
     # 展开 ~ 和相对路径
     map_file = os.path.expanduser(
         LaunchConfiguration('map').perform(context))
+    localization_engine = LaunchConfiguration(
+        'localization_engine', default='amcl').perform(context).strip().lower()
     use_sim_time = LaunchConfiguration('use_sim_time', default='false')
     autostart = LaunchConfiguration('autostart', default='true')
 
@@ -48,18 +50,21 @@ def launch_setup(context, *args, **kwargs):
     with open(nav2_params_file, 'w') as f:
         f.write(params_text)
 
-    # Localization: map_server + amcl
-    localization_launch = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(nav2_bringup_dir, 'launch', 'localization_launch.py')
-        ),
-        launch_arguments={
-            'map': map_file,
-            'use_sim_time': use_sim_time,
-            'params_file': nav2_params_file,
-            'autostart': autostart,
-        }.items(),
-    )
+    # Legacy maps still use Nav2's map_server + AMCL. New pose-graph maps
+    # already provide /map and map->odom through localization_slam_toolbox.
+    localization_launch = None
+    if localization_engine == 'amcl':
+        localization_launch = IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(nav2_bringup_dir, 'launch', 'localization_launch.py')
+            ),
+            launch_arguments={
+                'map': map_file,
+                'use_sim_time': use_sim_time,
+                'params_file': nav2_params_file,
+                'autostart': autostart,
+            }.items(),
+        )
 
     # Navigation: planner + controller + behaviors + bt_navigator
     # Uses CUSTOM navigation launch (no velocity_smoother) so that WallEscape
@@ -77,9 +82,33 @@ def launch_setup(context, *args, **kwargs):
         }.items(),
     )
 
+    # WallEscape recovery server (BackUp action for behavior tree)
+    # Must be started alongside Nav2 so BT can call <BackUp> nodes.
+    wall_escape_node = Node(
+        package='yahboomcar_ctrl',
+        executable='wall_escape_server',
+        name='wall_escape_server',
+        output='screen',
+        parameters=[{
+            'scan_topic': '/scan',
+            'cmd_vel_topic': '/cmd_vel_escape',
+            'front_clear_dist': 0.50,
+            'front_danger_dist': 0.25,
+            'rear_start_clearance': 0.30,
+            'rear_stop_dist': 0.16,
+            'rev_speed': 0.18,
+            'fwd_speed': 0.18,
+            'max_reverse_time': 7.0,
+            'max_reverse_distance': 1.20,
+            'long_reverse_step': 0.25,
+            'max_total_time': 30.0,
+        }]
+    )
+
     return [
-        localization_launch,
+        *([localization_launch] if localization_launch else []),
         nav2_bringup_launch,
+        wall_escape_node,
     ]
 
 
@@ -87,6 +116,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('map', default_value=os.path.join(
             os.path.expanduser('~'), 'ros_car', 'maps', 'my_map.yaml')),
+        DeclareLaunchArgument('localization_engine', default_value='amcl',
+                              description='amcl or slam_toolbox'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('autostart', default_value='true'),
         OpaqueFunction(function=launch_setup),

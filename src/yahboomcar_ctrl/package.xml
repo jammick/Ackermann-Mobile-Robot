@@ -2,18 +2,23 @@
 <package format="3">
   <name>yahboomcar_ctrl</name>
   <version>1.0.0</version>
-  <description>R3 PLUS teleoperation: keyboard and joystick control</description>
+  <description>R3 PLUS navigation, guide, voice, vision, follow and motion-control nodes</description>
   <maintainer email="user@example.com">R3Plus</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>
   <depend>geometry_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>action_msgs</depend>
+  <depend>builtin_interfaces</depend>
   <depend>tf2_ros</depend>
   <depend>ai_msgs</depend>
   <depend>cv_bridge</depend>
   <depend>audio_msg</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>nav2_msgs</depend>
 
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_common</exec_depend>
@@ -22,6 +27,7 @@
   <exec_depend>depthimage_to_laserscan</exec_depend>
   <exec_depend>hobot_dosod</exec_depend>
   <exec_depend>astra_camera</exec_depend>
+  <exec_depend>robot_localization</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

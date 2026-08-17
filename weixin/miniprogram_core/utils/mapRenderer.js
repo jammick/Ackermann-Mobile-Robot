@@ -61,6 +61,7 @@ function MapRenderer() {
   this._carX = 0;
   this._carY = 0;
   this._carYaw = 0;
+  this._hasCarPose = false;
 
   this._trail = [];
   this._maxTrailLen = 500;
@@ -118,6 +119,7 @@ MapRenderer.prototype.reset = function() {
   this._goalY = null;
   this._planPoints = [];
   this._trail = [];
+  this._hasCarPose = false;
   this._requestRender();
 };
 
@@ -150,9 +152,6 @@ MapRenderer.prototype.updateMap = function(mapMsg) {
   this._originY = originPos.y || 0;
 
   var rawData = mapMsg.data;
-  console.log('[map] update' +
-    ' dataLen=' + (rawData ? (typeof rawData === 'string' ? rawData.length : rawData.length) : 0) +
-    ' w=' + this._mapWidth + ' h=' + this._mapHeight);
   if (typeof rawData === 'string') {
     rawData = this._base64ToInt8Array(rawData);
   }
@@ -205,9 +204,11 @@ MapRenderer.prototype._base64ToInt8Array = function(b64str) {
 // ============ 小车 / 点位 / 目标 ============
 
 MapRenderer.prototype.updateCarPose = function(x, y, yaw) {
+  if (!isFinite(Number(x)) || !isFinite(Number(y)) || !isFinite(Number(yaw))) return;
   this._carX = x;
   this._carY = y;
   this._carYaw = yaw;
+  this._hasCarPose = true;
 
   var last = this._trail.length > 0 ? this._trail[this._trail.length - 1] : null;
   if (!last) {
@@ -256,8 +257,16 @@ MapRenderer.prototype.updateCarPose = function(x, y, yaw) {
   this._requestRender();
 };
 
+MapRenderer.prototype.clearCarPose = function() {
+  this._hasCarPose = false;
+  this._trail = [];
+  this._requestRender();
+};
+
 MapRenderer.prototype.updateWaypoints = function(waypoints) {
-  this._waypoints = waypoints || [];
+  this._waypoints = (waypoints || []).filter(function(waypoint) {
+    return waypoint && isFinite(Number(waypoint.x)) && isFinite(Number(waypoint.y));
+  });
   this._requestRender();
 };
 
@@ -701,10 +710,10 @@ MapRenderer.prototype._render = function() {
   this._drawTrail(ctx);
   // 4.5 导航规划路径
   this._drawPlan(ctx);
-  // 5. 点位
-  this._drawWaypoints(ctx);
-  // 6. 目标点
+  // 5. 当前目标先绘制，保证同坐标的已保存点位和名称不会被盖住。
   this._drawGoal(ctx);
+  // 6. 点位
+  this._drawWaypoints(ctx);
   // 7. 小车
   this._drawCar(ctx);
   // 8. 比例尺
@@ -1054,7 +1063,7 @@ function _chaikinSmooth(points, iterations) {
 // ============ 小车 — 多层质感 ============
 
 MapRenderer.prototype._drawCar = function(ctx) {
-  if (this._scale <= 0) return;
+  if (!this._hasCarPose || this._scale <= 0) return;
   var mapPos = this.worldToMap(this._carX, this._carY);
   var screenPos = this.mapToScreen(mapPos.px, mapPos.py);
 
@@ -1192,29 +1201,48 @@ MapRenderer.prototype._drawWaypoints = function(ctx) {
     var mapPos = this.worldToMap(wp.x, wp.y);
     var sp = this.mapToScreen(mapPos.px, mapPos.py);
 
-    // 小圆点（起点用橙色，普通用白色）
+    // Persistent waypoint state is visible on the map even before calibration.
     var r = 4;
-    if (wp.isStartPose) {
-      ctx.fillStyle = COLOR_WAYPOINT;
-      ctx.beginPath();
-      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.beginPath();
-      ctx.arc(sp.sx, sp.sy, r - 1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    var markerColor = wp.isDraft ? '#8f7cff' :
+      (wp.needsCalibration ? '#f6ad3c' : '#24d69a');
+    ctx.fillStyle = markerColor;
+    ctx.beginPath();
+    ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Direction marker: derive the screen vector from a map-frame yaw so the
+    // Y-axis inversion used by the canvas cannot mirror the saved heading.
+    var headingWorld = {
+      x: wp.x + Math.cos(Number(wp.yaw) || 0) * 0.3,
+      y: wp.y + Math.sin(Number(wp.yaw) || 0) * 0.3
+    };
+    var headingMap = this.worldToMap(headingWorld.x, headingWorld.y);
+    var headingScreen = this.mapToScreen(headingMap.px, headingMap.py);
+    var hdx = headingScreen.sx - sp.sx;
+    var hdy = headingScreen.sy - sp.sy;
+    var hlen = Math.sqrt(hdx * hdx + hdy * hdy) || 1;
+    var arrowLen = 12;
+    var ax = sp.sx + hdx / hlen * arrowLen;
+    var ay = sp.sy + hdy / hlen * arrowLen;
+    ctx.strokeStyle = markerColor;
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sp.sx, sp.sy);
+    ctx.lineTo(ax, ay);
+    ctx.stroke();
+    var angle = Math.atan2(hdy, hdx);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(ax - 5 * Math.cos(angle - 0.55), ay - 5 * Math.sin(angle - 0.55));
+    ctx.lineTo(ax - 5 * Math.cos(angle + 0.55), ay - 5 * Math.sin(angle + 0.55));
+    ctx.closePath();
+    ctx.fill();
 
     // 名称标签
     if (wp.name) {

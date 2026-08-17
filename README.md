@@ -1,3 +1,11 @@
+# R3 PLUS Current Release Baseline
+
+The active source baseline is documented in [weixin/README.md](weixin/README.md).
+The complete engineering knowledge base is available under
+[docs/obsidian](docs/obsidian). The historical overview below is retained for
+hardware and upstream package context; when it conflicts with the current
+baseline, the release documentation and checked-in configurations take priority.
+
 # Ackermann Mobile Robot
 
 A complete ROS2 Humble robotics system for the **R3 PLUS** Ackermann-steering intelligent mobile robot, paired with a **WeChat mini-program** for remote control, SLAM mapping, autonomous navigation, person following, gesture control, and voice interaction.

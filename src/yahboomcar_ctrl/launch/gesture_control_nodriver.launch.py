@@ -2,7 +2,7 @@
 gesture_control_nodriver.launch.py — 手势控制（无底盘驱动版）
 
 与 voice_control.launch.py 配合使用，底盘驱动由 voice_control 提供。
-只启动：摄像头 + 共享内存 + 图像桥 + 编解码 + 人体检测 + 手部关键点 + 手势识别 + gesture_control
+只启动：摄像头 + 共享内存 + 图像桥 + 编解码 + 人体检测 + 手部关键点 + 手势识别 + gesture_remap
 """
 
 import os
@@ -146,23 +146,25 @@ def generate_launch_description():
             {'ai_msg_pub_topic_name': '/hobot_hand_gesture_detection'},
             {'ai_msg_sub_topic_name': '/hobot_hand_lmk_detection'},
             {'is_dynamic_gesture': False},
-            {'time_interval_sec': 0.25},
+            {'time_interval_sec': 0.10},
         ],
         arguments=['--ros-args', '--log-level', 'error'],
     )
 
     # ---- 7. 手势控制 → cmd_vel ----
     gesture_ctrl_node = Node(
-        package='gesture_control',
-        executable='gesture_control',
+        package='yahboomcar_ctrl',
+        executable='gesture_remap',
+        name='gesture_remap',
         output='screen',
         parameters=[
-            {'ai_msg_sub_topic_name': '/hobot_hand_gesture_detection'},
-            {'twist_pub_topic_name': '/cmd_vel'},
-            {'activate_wakeup_gesture': 0},
-            {'track_serial_lost_num_thr': 100},
-            {'move_step': 0.5},
-            {'rotate_step': 0.5},
+            {'input_topic': '/hobot_hand_gesture_detection'},
+            {'output_topic': '/cmd_vel_gesture'},
+            {'move_speed': 0.5},
+            {'turn_speed': 0.5},
+            {'hold_frames': 2},
+            {'lost_timeout': 0.6},
+            {'min_confidence': 0.0},
         ],
         arguments=['--ros-args', '--log-level', 'warn'],
     )

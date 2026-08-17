@@ -63,13 +63,33 @@ function RosBridge() {
   this._connecting = false;
   this._manualDisconnect = false;
   this._connectId = 0;        // 连接唯一标识，用于过滤旧 SocketTask 回调
+  this._followAcceptConnectId = 0; // 跟随状态只能来自显式启动后的当前连接
   this._mapSubscribed = false;
   this._featureStatusSubscribed = false;
+  this._followStatusSubscribed = false;
+  this._gestureStatusSubscribed = false;
+  this._exhibitSubscribed = false;
   this._amclPoseSubscribed = false;
+  this._mapPoseSubscribed = true;
   this._ttsTextSubscribed = false;
   this._asrTextSubscribed = false;
+  this._asrStatusSubscribed = false;
   this._planSubscribed = false;
   this._navStatusSubscribed = false;  // Nav2 导航状态订阅
+  this._guideStatusSubscribed = false;
+  this._guideStatusOwners = {};
+  this._musicSubscribed = false;
+  this._llmStatusSubscribed = false;
+  this._voiceRuntimeSubscribed = false;
+  this._voiceRuntimeOwners = {};
+  this._conversationSubscribed = false;
+  this._conversationOwners = {};
+  this._audioStatusSubscribed = false;
+  this._audioStatusOwners = {};
+  this._conversationEvents = [];
+  this._conversationEventIds = {};
+  this._sendRetryQueue = [];
+  this._flushingSendQueue = false;
 
   // 全局数据缓存 — 始终更新，各页面可从 globalData 读取最新值
   this._globalDataCache = {
@@ -78,14 +98,33 @@ function RosBridge() {
     imu: null,
     map: null,
     feature_status: null,
+    follow_status: null,
+    gesture_status: null,
+    exhibit_status: null,
+    exhibit_recognition: null,
     amcl_pose: null,
+    map_pose: null,
+    map_to_odom: null,
     tts_text: null,
-    asr_text: null
+    asr_text: null,
+    asr_status: null,
+    guide_status: null,
+    guide_catalog_status: null,
+    plan: null,
+    music_status: null,
+    music_library: null,
+    music_command_result: null,
+    llm_status: null,
+    llm_response: null,
+    voice_runtime_status: null,
+    audio_status: null,
+    conversation_event: null
   };
 
   // 分片消息重组缓冲区
   this._fragmentBuffer = {};
   this._advertisedTopics = {};
+  this._socketSubscriptions = {};
 }
 
 /**
@@ -142,6 +181,56 @@ RosBridge.prototype.removeListener = function(id) {
   if (id) {
     delete this._listeners[id];
   }
+};
+
+RosBridge.prototype.getCachedData = function(type) {
+  return this._globalDataCache[type] || null;
+};
+
+RosBridge.prototype._cacheConversationEvent = function(event) {
+  if (!event || typeof event.text !== 'string') return null;
+  var safeText = event.text.trim();
+  if (!safeText) return null;
+  if (/^[\[{]/.test(safeText)) {
+    try {
+      var structured = JSON.parse(safeText);
+      if (structured && typeof structured === 'object') return null;
+    } catch(e) {}
+  }
+  if (/"(?:action|arguments|tool_calls?|vx|vy|wz|route|waypoints|command)"\s*:/.test(safeText)) {
+    return null;
+  }
+  var normalized = {
+    id: event.id || ('fallback_' + Date.now() + '_' + (++this._seq)),
+    sessionId: event.sessionId || '',
+    role: event.role === 'user' ? 'user' : 'assistant',
+    type: event.type || (event.role === 'user' ? 'speech' : 'reply'),
+    text: safeText,
+    sources: event.sources || [],
+    at: Number(event.at || Date.now())
+  };
+  if (!normalized.text) return null;
+  if (this._conversationEventIds[normalized.id]) return null;
+
+  // /asr_text and /tts_text are compatibility fallbacks for
+  // /conversation/event. Suppress the duplicate when both arrive together.
+  for (var i = this._conversationEvents.length - 1; i >= 0; i--) {
+    var existing = this._conversationEvents[i];
+    if (normalized.at - Number(existing.at || 0) > 5000) break;
+    if (existing.role === normalized.role && existing.text === normalized.text) {
+      return null;
+    }
+  }
+
+  this._conversationEventIds[normalized.id] = true;
+  this._conversationEvents.push(normalized);
+  while (this._conversationEvents.length > 30) {
+    var removed = this._conversationEvents.shift();
+    if (removed) delete this._conversationEventIds[removed.id];
+  }
+  var cached = { type: 'conversation_event', event: normalized };
+  this._globalDataCache.conversation_event = cached;
+  return cached;
 };
 
 /**
@@ -309,34 +398,65 @@ RosBridge.prototype._onOpen = function() {
 
   // 重置已注册话题记录（重连后需要重新 advertise）
   this._advertisedTopics = {};
+  this._socketSubscriptions = {};
 
   // 清空分片缓冲区
   this._fragmentBuffer = {};
 
 
-  this._setState(true);
+  // Mark the socket writable while setup messages are sent. State listeners
+  // are notified only after all advertisements and restored subscriptions exist.
+  this.connected = true;
   // 订阅基础话题
   this._subscribe('/odom', 'nav_msgs/msg/Odometry');
   this._subscribe('/battery', 'std_msgs/msg/Float32');
   this._subscribe('/imu', 'sensor_msgs/msg/Imu');
+  this._subscribe('/map_pose', 'geometry_msgs/msg/PoseStamped');
+  this._subscribe('/map_to_odom', 'geometry_msgs/msg/TransformStamped');
 
   // 预注册常用发布话题（连接后立即 advertise，避免首次 publish 报 NoneType）
-  this._advertise('/cmd_vel', 'geometry_msgs/msg/Twist');
+  this._advertise('/cmd_vel_manual', 'geometry_msgs/msg/Twist');
+  this._advertise('/motion/emergency_stop', 'std_msgs/msg/Empty');
   this._advertise('/goal_pose', 'geometry_msgs/msg/PoseStamped');
   this._advertise('/initialpose', 'geometry_msgs/msg/PoseWithCovarianceStamped');
   this._advertise('/voice_config', 'std_msgs/msg/String');
   this._advertise('/tts_config', 'std_msgs/msg/String');
   this._advertise('/user_control', 'std_msgs/msg/String');
   this._advertise('/waypoints', 'std_msgs/msg/String');
+  this._advertise('/tour_routes', 'std_msgs/msg/String');
+  this._advertise('/guide_configs', 'std_msgs/msg/String');
+  this._advertise('/guide_context', 'std_msgs/msg/String');
+  this._advertise('/guide/command', 'std_msgs/msg/String');
+  this._advertise('/tts_stop', 'std_msgs/msg/Empty');
   this._advertise('/nav_status', 'std_msgs/msg/String');
-  this._advertisedTopics['/cmd_vel'] = true;
+  this._advertise('/music/command', 'std_msgs/msg/String');
+  this._advertise('/llm/test', 'std_msgs/msg/String');
+  this._advertise('/client_lifecycle', 'std_msgs/msg/String');
+  this._advertise('/follow/command', 'std_msgs/msg/String');
+  this._advertise('/follow/context', 'std_msgs/msg/String');
+  this._advertise('/exhibit/command', 'std_msgs/msg/String');
+  this._advertise('/exhibit/catalog', 'std_msgs/msg/String');
+  this._advertisedTopics['/cmd_vel_manual'] = true;
+  this._advertisedTopics['/motion/emergency_stop'] = true;
   this._advertisedTopics['/goal_pose'] = true;
   this._advertisedTopics['/initialpose'] = true;
   this._advertisedTopics['/voice_config'] = true;
   this._advertisedTopics['/tts_config'] = true;
   this._advertisedTopics['/user_control'] = true;
   this._advertisedTopics['/waypoints'] = true;
+  this._advertisedTopics['/tour_routes'] = true;
+  this._advertisedTopics['/guide_configs'] = true;
+  this._advertisedTopics['/guide_context'] = true;
+  this._advertisedTopics['/guide/command'] = true;
+  this._advertisedTopics['/tts_stop'] = true;
   this._advertisedTopics['/nav_status'] = true;
+  this._advertisedTopics['/music/command'] = true;
+  this._advertisedTopics['/llm/test'] = true;
+  this._advertisedTopics['/client_lifecycle'] = true;
+  this._advertisedTopics['/follow/command'] = true;
+  this._advertisedTopics['/follow/context'] = true;
+  this._advertisedTopics['/exhibit/command'] = true;
+  this._advertisedTopics['/exhibit/catalog'] = true;
 
   // 恢复地图订阅（带节流参数，避免大数据消息阻塞）
   if (this._mapSubscribed) {
@@ -345,6 +465,16 @@ RosBridge.prototype._onOpen = function() {
   // 恢复功能状态订阅
   if (this._featureStatusSubscribed) {
     this._subscribe('/feature_status', 'std_msgs/msg/String');
+  }
+  if (this._followStatusSubscribed) {
+    this._subscribe('/follow/status', 'std_msgs/msg/String');
+  }
+  if (this._gestureStatusSubscribed) {
+    this._subscribe('/gesture/status', 'std_msgs/msg/String');
+  }
+  if (this._exhibitSubscribed) {
+    this._subscribe('/exhibit/status', 'std_msgs/msg/String');
+    this._subscribe('/exhibit/recognition', 'std_msgs/msg/String');
   }
   // 恢复AMCL位姿订阅
   if (this._amclPoseSubscribed) {
@@ -358,6 +488,9 @@ RosBridge.prototype._onOpen = function() {
   if (this._asrTextSubscribed) {
     this._subscribe('/asr_text', 'std_msgs/msg/String');
   }
+  if (this._asrStatusSubscribed) {
+    this._subscribe('/asr_status', 'std_msgs/msg/String');
+  }
   // 恢复导航路径订阅
   if (this._planSubscribed) {
     this._subscribe('/plan', 'nav_msgs/msg/Path');
@@ -366,6 +499,30 @@ RosBridge.prototype._onOpen = function() {
   if (this._navStatusSubscribed) {
     this._subscribe('/navigate_to_pose/_action/status', 'action_msgs/msg/GoalStatusArray');
   }
+  if (this._guideStatusSubscribed) {
+    this._subscribe('/guide/status', 'std_msgs/msg/String');
+  }
+  this._subscribe('/guide/catalog_status', 'std_msgs/msg/String');
+  if (this._musicSubscribed) {
+    this._subscribe('/music/status', 'std_msgs/msg/String');
+    this._subscribe('/music/library', 'std_msgs/msg/String');
+    this._subscribe('/music/command_result', 'std_msgs/msg/String');
+  }
+  if (this._llmStatusSubscribed) {
+    this._subscribe('/llm_status', 'std_msgs/msg/String');
+    this._subscribe('/llm_response', 'std_msgs/msg/String');
+  }
+  if (this._voiceRuntimeSubscribed) {
+    this._subscribe('/voice/runtime_status', 'std_msgs/msg/String');
+  }
+  if (this._conversationSubscribed) {
+    this._subscribe('/conversation/event', 'std_msgs/msg/String');
+  }
+  if (this._audioStatusSubscribed) {
+    this._subscribe('/audio/status', 'std_msgs/msg/String');
+  }
+  this._flushSendRetryQueue();
+  this._setState(true);
 };
 
 /**
@@ -462,6 +619,11 @@ RosBridge.prototype._parseMessage = function(rawData) {
 RosBridge.prototype._onClose = function() {
   this._connecting = false;
   this.connected = false;
+  // Follow commands/status are session-scoped. Never present or resume the
+  // previous target after a transport reconnect; wait for an explicit start.
+  this._globalDataCache.follow_status = null;
+  this._followAcceptConnectId = 0;
+  this.clearMapPose();
   clearTimeout(this._connectTimer);
 
   // 主动断开，不触发重连
@@ -496,7 +658,17 @@ RosBridge.prototype.disconnect = function() {
   }
 
   this.connected = false;
+  this.clearMapPose();
   this._setState(false);
+};
+
+RosBridge.prototype.resumeConnection = function() {
+  if (this.connected || this._connecting) return true;
+  if (this._manualDisconnect || !this._url) return false;
+  this._reconnectCount = 0;
+  clearTimeout(this._reconnectTimer);
+  this.connect(this._url);
+  return true;
 };
 
 RosBridge.prototype._tryReconnect = function() {
@@ -514,8 +686,27 @@ RosBridge.prototype._tryReconnect = function() {
 // ============ 订阅话题 ============
 
 RosBridge.prototype._subscribe = function(topic, type) {
+  if (this._socketSubscriptions[topic] === type) return;
   this._subs[topic] = type;
-  this._send({ op: 'subscribe', topic: topic, type: type });
+  this._socketSubscriptions[topic] = type;
+  // These topics are only rendered in the mini-program. Forwarding every
+  // sensor sample through rosbridge starves TTS and remote control on the
+  // RDK board, while UI-level updates need only a modest refresh rate.
+  var displayThrottle = {
+    '/imu': 250,
+    '/odom': 100,
+    '/map_pose': 100,
+    '/map_to_odom': 250,
+    '/amcl_pose': 200,
+    '/plan': 300,
+    '/navigate_to_pose/_action/status': 250
+  };
+  var request = { op: 'subscribe', topic: topic, type: type };
+  if (displayThrottle[topic]) {
+    request.throttle_rate = displayThrottle[topic];
+    request.queue_length = 1;
+  }
+  this._send(request);
 };
 
 /**
@@ -523,14 +714,22 @@ RosBridge.prototype._subscribe = function(topic, type) {
  * OccupancyGrid 数据量大，限制更新频率为 500ms
  */
 RosBridge.prototype._subscribeMapInternal = function() {
+  if (this._socketSubscriptions['/map'] === 'nav_msgs/msg/OccupancyGrid') return;
   this._subs['/map'] = 'nav_msgs/msg/OccupancyGrid';
+  this._socketSubscriptions['/map'] = 'nav_msgs/msg/OccupancyGrid';
   this._send({
     op: 'subscribe',
     topic: '/map',
     type: 'nav_msgs/msg/OccupancyGrid',
     throttle_rate: 500,    // 最快 500ms 更新一次
     queue_length: 1,       // 只保留最新一帧
-    fragment_size: 1048576 // 1MB 分片大小，避免 /map 大消息被拆成多片导致丢片
+    fragment_size: 1048576, // 1MB 分片大小，避免 /map 大消息被拆成多片导致丢片
+    qos: {
+      reliability: 'reliable',
+      durability: 'transient_local',
+      history: 'keep_last',
+      depth: 1
+    }
   });
 };
 
@@ -538,6 +737,8 @@ RosBridge.prototype._subscribeMapInternal = function() {
 
 RosBridge.prototype._unsubscribe = function(topic) {
   delete this._subs[topic];
+  if (!this._socketSubscriptions[topic]) return;
+  delete this._socketSubscriptions[topic];
   this._send({ op: 'unsubscribe', topic: topic });
 };
 
@@ -555,11 +756,18 @@ RosBridge.prototype._advertise = function(topic, type) {
 
 /** 常用话题的消息类型映射 */
 var TOPIC_TYPES = {
-  '/cmd_vel': 'geometry_msgs/msg/Twist',
+  '/cmd_vel_manual': 'geometry_msgs/msg/Twist',
+  '/motion/emergency_stop': 'std_msgs/msg/Empty',
   '/goal_pose': 'geometry_msgs/msg/PoseStamped',
   '/initialpose': 'geometry_msgs/msg/PoseWithCovarianceStamped',
   '/user_control': 'std_msgs/msg/String',
-  '/nav_status': 'std_msgs/msg/String'
+  '/nav_status': 'std_msgs/msg/String',
+  '/tour_routes': 'std_msgs/msg/String',
+  '/guide_configs': 'std_msgs/msg/String',
+  '/guide_context': 'std_msgs/msg/String',
+  '/guide/command': 'std_msgs/msg/String',
+  '/client_lifecycle': 'std_msgs/msg/String',
+  '/tts_stop': 'std_msgs/msg/Empty'
 };
 
 // ============ 发布话题 ============
@@ -584,9 +792,9 @@ RosBridge.prototype.publish = function(topic, type, msg) {
 
 // ============ 调用服务 ============
 
-var SERVICE_TIMEOUT = 15000; // 服务调用超时 15 秒（停止功能需要 kill 进程，给足时间）
+var SERVICE_TIMEOUT = 25000; // Must exceed the rosbridge service timeout during mode switches.
 
-RosBridge.prototype.callService = function(service, args, callback) {
+RosBridge.prototype.callService = function(service, args, callback, timeoutMs) {
   var id = 'call_' + (++this._seq);
   var self = this;
 
@@ -598,7 +806,7 @@ RosBridge.prototype.callService = function(service, args, callback) {
         // 超时视为静默失败，回调传入 null
         try { callback(null); } catch(e) {}
       }
-    }, SERVICE_TIMEOUT);
+    }, timeoutMs || SERVICE_TIMEOUT);
     this._pending[id] = function(res) {
       clearTimeout(timer);
       try { callback(res); } catch(e) {}
@@ -610,17 +818,59 @@ RosBridge.prototype.callService = function(service, args, callback) {
 // ============ 发送原始消息 ============
 
 RosBridge.prototype._send = function(obj) {
-  if (!this.connected || !this.ws) return;
+  if (!this.connected || !this.ws) {
+    this._queueCriticalSend(obj);
+    return false;
+  }
+  var self = this;
   try {
     this.ws.send({
       data: JSON.stringify(obj),
       fail: function(err) {
         console.warn('[rosbridge] send fail:', err);
+        self._queueCriticalSend(obj);
       }
     });
+    return true;
   } catch(e) {
     console.warn('[rosbridge] send error:', e);
+    this._queueCriticalSend(obj);
+    return false;
   }
+};
+
+RosBridge.prototype._isCriticalSend = function(obj) {
+  if (!obj || obj.op !== 'publish') return false;
+  return obj.topic === '/voice_config' || obj.topic === '/tts_config' ||
+    obj.topic === '/guide_context' || obj.topic === '/waypoints' ||
+    obj.topic === '/tour_routes' || obj.topic === '/guide_configs' ||
+    obj.topic === '/client_lifecycle';
+};
+
+RosBridge.prototype._queueCriticalSend = function(obj) {
+  if (!this._isCriticalSend(obj)) return;
+  var key = obj.topic || '';
+  for (var i = this._sendRetryQueue.length - 1; i >= 0; i--) {
+    if (this._sendRetryQueue[i].topic === key) {
+      this._sendRetryQueue.splice(i, 1);
+    }
+  }
+  this._sendRetryQueue.push(obj);
+  if (this._sendRetryQueue.length > 20) {
+    this._sendRetryQueue = this._sendRetryQueue.slice(-20);
+  }
+};
+
+RosBridge.prototype._flushSendRetryQueue = function() {
+  if (this._flushingSendQueue || !this.connected || !this.ws ||
+      this._sendRetryQueue.length === 0) return;
+  this._flushingSendQueue = true;
+  var pending = this._sendRetryQueue.slice();
+  this._sendRetryQueue = [];
+  for (var i = 0; i < pending.length; i++) {
+    this._send(pending[i]);
+  }
+  this._flushingSendQueue = false;
 };
 
 // ============ 处理订阅数据 ============
@@ -670,8 +920,6 @@ RosBridge.prototype._handleTopic = function(topic, msg) {
       // rosbridge 传输的 OccupancyGrid.data 是 base64 编码字符串
       // 传给 mapRenderer 处理解码
       var mapInfo = msg.info || {};
-      console.log('[map] raw' +
-        ' res=' + (mapInfo.resolution || '?') + ' dataLen=' + (msg.data ? msg.data.length : 0));
       data = {
         type: 'map',
         header: msg.header || {},
@@ -689,6 +937,48 @@ RosBridge.prototype._handleTopic = function(topic, msg) {
       this._globalDataCache.feature_status = data;
       break;
 
+    case '/follow/status':
+      // A reconnect starts a new transport generation. Ignore transient-local
+      // status from the old visual session until the user starts follow again.
+      if (this._followAcceptConnectId !== this._connectId) {
+        data = null;
+        break;
+      }
+      try {
+        var followStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'follow_status', status: followStatus };
+        this._globalDataCache.follow_status = data;
+      } catch (followError) {
+        data = null;
+      }
+      break;
+
+    case '/gesture/status':
+      try {
+        var gestureStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'gesture_status', status: gestureStatus };
+        this._globalDataCache.gesture_status = data;
+      } catch (gestureError) {
+        data = null;
+      }
+      break;
+
+    case '/exhibit/status':
+      try {
+        var exhibitStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'exhibit_status', status: exhibitStatus };
+        this._globalDataCache.exhibit_status = data;
+      } catch (exhibitStatusError) { data = null; }
+      break;
+
+    case '/exhibit/recognition':
+      try {
+        var exhibitRecognition = JSON.parse(msg.data || '{}');
+        data = { type: 'exhibit_recognition', result: exhibitRecognition };
+        this._globalDataCache.exhibit_recognition = data;
+      } catch (exhibitRecognitionError) { data = null; }
+      break;
+
     case '/amcl_pose':
       // AMCL 定位位姿 — map 帧下的精确位置，用于航点保存和导航
       var ap = msg.pose && msg.pose.pose || {};
@@ -700,8 +990,36 @@ RosBridge.prototype._handleTopic = function(topic, msg) {
         y: ap.position && ap.position.y || 0,
         yaw: ayaw
       };
-      // 更新全局缓存的 map 帧位置
+      this._globalDataCache.amcl_pose = data;
+      break;
+
+    case '/map_pose':
+      var mp = msg.pose || {};
+      var mq = mp.orientation || {};
+      data = {
+        type: 'map_pose',
+        x: mp.position && mp.position.x || 0,
+        y: mp.position && mp.position.y || 0,
+        yaw: this._quatToYaw(mq.x || 0, mq.y || 0, mq.z || 0, mq.w || 1),
+        receivedAt: Date.now()
+      };
+      this._globalDataCache.map_pose = data;
       this._updateGlobalMapPose(data);
+      break;
+
+    case '/map_to_odom':
+      var mt = msg.transform || {};
+      var mtr = mt.translation || {};
+      var mqr = mt.rotation || {};
+      data = {
+        type: 'map_to_odom',
+        x: mtr.x || 0,
+        y: mtr.y || 0,
+        yaw: this._quatToYaw(mqr.x || 0, mqr.y || 0, mqr.z || 0, mqr.w || 1),
+        receivedAt: Date.now()
+      };
+      this._globalDataCache.map_to_odom = data;
+      this._updateGlobalMapToOdom(data);
       break;
 
     case '/tts_text':
@@ -710,6 +1028,10 @@ RosBridge.prototype._handleTopic = function(topic, msg) {
         data: msg.data || ''
       };
       this._globalDataCache.tts_text = data;
+      var fallbackTtsEvent = this._cacheConversationEvent({
+        role: 'assistant', type: 'reply', text: msg.data || '', at: Date.now()
+      });
+      if (fallbackTtsEvent) this._dispatchData(fallbackTtsEvent);
       break;
 
     case '/asr_text':
@@ -718,6 +1040,120 @@ RosBridge.prototype._handleTopic = function(topic, msg) {
         data: msg.data || ''
       };
       this._globalDataCache.asr_text = data;
+      var fallbackAsrEvent = this._cacheConversationEvent({
+        role: 'user', type: 'speech', text: msg.data || '', at: Date.now()
+      });
+      if (fallbackAsrEvent) this._dispatchData(fallbackAsrEvent);
+      break;
+
+    case '/asr_status':
+      try {
+        var asrStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'asr_status', status: asrStatus };
+        this._globalDataCache.asr_status = data;
+      } catch (asrError) {
+        data = null;
+      }
+      break;
+
+    case '/guide/status':
+      try {
+        var guideStatus = JSON.parse(msg.data || '{}');
+        guideStatus.receivedAt = Date.now();
+        data = { type: 'guide_status', status: guideStatus };
+        this._globalDataCache.guide_status = data;
+      } catch (e) {
+        data = null;
+      }
+      break;
+
+    case '/guide/catalog_status':
+      try {
+        var guideCatalogStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'guide_catalog_status', status: guideCatalogStatus };
+        this._globalDataCache.guide_catalog_status = data;
+      } catch (catalogError) {
+        data = null;
+      }
+      break;
+
+    case '/music/status':
+      try {
+        var musicStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'music_status', status: musicStatus };
+        this._globalDataCache.music_status = data;
+      } catch (e4) {
+        data = null;
+      }
+      break;
+
+    case '/music/library':
+      try {
+        var musicLibrary = JSON.parse(msg.data || '{}');
+        data = { type: 'music_library', library: musicLibrary };
+        this._globalDataCache.music_library = data;
+      } catch (e5) {
+        data = null;
+      }
+      break;
+
+    case '/music/command_result':
+      try {
+        var musicCommandResult = JSON.parse(msg.data || '{}');
+        data = { type: 'music_command_result', result: musicCommandResult };
+        this._globalDataCache.music_command_result = data;
+      } catch (e7) {
+        data = null;
+      }
+      break;
+
+    case '/llm_status':
+      try {
+        var llmStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'llm_status', status: llmStatus };
+        this._globalDataCache.llm_status = data;
+      } catch (e6) {
+        data = null;
+      }
+      break;
+
+    case '/llm_response':
+      try {
+        var llmResponse = JSON.parse(msg.data || '{}');
+        data = { type: 'llm_response', response: llmResponse };
+        this._globalDataCache.llm_response = data;
+      } catch (e7) {
+        data = null;
+      }
+      break;
+
+    case '/voice/runtime_status':
+      try {
+        var voiceRuntimeStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'voice_runtime_status', status: voiceRuntimeStatus };
+        this._globalDataCache.voice_runtime_status = data;
+      } catch (e8) {
+        data = null;
+      }
+      break;
+
+    case '/audio/status':
+      try {
+        var audioStatus = JSON.parse(msg.data || '{}');
+        data = { type: 'audio_status', status: audioStatus };
+        this._globalDataCache.audio_status = data;
+      } catch (audioError) {
+        data = null;
+      }
+      break;
+
+    case '/conversation/event':
+      try {
+        var conversationEvent = JSON.parse(msg.data || '{}');
+        data = this._cacheConversationEvent(conversationEvent);
+      } catch (conversationError) {
+        data = null;
+      }
       break;
 
     case '/plan':
@@ -735,6 +1171,7 @@ RosBridge.prototype._handleTopic = function(topic, msg) {
         type: 'plan',
         poses: poses
       };
+      this._globalDataCache.plan = data;
       break;
 
     case '/navigate_to_pose/_action/status':
@@ -803,8 +1240,46 @@ RosBridge.prototype._updateGlobalMapPose = function(data) {
       app.globalData.carState.mapX = data.x;
       app.globalData.carState.mapY = data.y;
       app.globalData.carState.mapYaw = data.yaw;
+      app.globalData.carState.mapPoseAt = data.receivedAt || Date.now();
     }
   } catch(e) {}
+};
+
+RosBridge.prototype._updateGlobalMapToOdom = function(data) {
+  try {
+    var app = getApp();
+    if (app && app.globalData && app.globalData.carState) {
+      app.globalData.carState.mapToOdom = {
+        x: data.x, y: data.y, yaw: data.yaw,
+        receivedAt: data.receivedAt || Date.now()
+      };
+    }
+  } catch(e) {}
+};
+
+RosBridge.prototype.clearMapPose = function() {
+  this._globalDataCache.map_pose = null;
+  this._globalDataCache.map_to_odom = null;
+  try {
+    var app = getApp();
+    if (app && app.globalData && app.globalData.carState) {
+      app.globalData.carState.mapX = null;
+      app.globalData.carState.mapY = null;
+      app.globalData.carState.mapYaw = null;
+      app.globalData.carState.mapPoseAt = 0;
+      app.globalData.carState.mapToOdom = null;
+    }
+  } catch(e) {}
+};
+
+RosBridge.prototype.hasFreshMapPose = function(maxAgeMs) {
+  try {
+    var cs = getApp().globalData.carState || {};
+    return cs.mapX != null && cs.mapY != null && cs.mapYaw != null &&
+      Date.now() - Number(cs.mapPoseAt || 0) <= (maxAgeMs || 2000);
+  } catch(e) {
+    return false;
+  }
 };
 
 // 四元数转 yaw 角
@@ -817,7 +1292,7 @@ RosBridge.prototype._quatToYaw = function(x, y, z, w) {
 // ============ 控制接口 ============
 
 RosBridge.prototype.sendMotion = function(vx, steer, omega) {
-  this.publish('/cmd_vel', 'geometry_msgs/msg/Twist', {
+  this.publish('/cmd_vel_manual', 'geometry_msgs/msg/Twist', {
     linear: { x: vx, y: 0, z: 0 },
     angular: { x: 0, y: 0, z: omega }
   });
@@ -825,6 +1300,46 @@ RosBridge.prototype.sendMotion = function(vx, steer, omega) {
 
 RosBridge.prototype.emergencyStop = function() {
   this.sendMotion(0, 0, 0);
+  this.publish('/motion/emergency_stop', 'std_msgs/msg/Empty', {});
+};
+
+RosBridge.prototype.stopTTS = function() {
+  this.publish('/tts_stop', 'std_msgs/msg/Empty', {});
+};
+
+RosBridge.prototype.clearVoiceChatCache = function() {
+  this._globalDataCache.asr_text = null;
+  this._globalDataCache.asr_status = null;
+  this._globalDataCache.tts_text = null;
+  this._globalDataCache.conversation_event = null;
+  this._conversationEvents = [];
+  this._conversationEventIds = {};
+};
+
+RosBridge.prototype.clearVoiceRuntimeCache = function() {
+  this._globalDataCache.voice_runtime_status = null;
+};
+
+RosBridge.prototype.getConversationEvents = function() {
+  return this._conversationEvents.slice();
+};
+
+RosBridge.prototype.clearNavigationCache = function() {
+  this._globalDataCache.guide_status = null;
+  this._globalDataCache.plan = null;
+};
+
+RosBridge.prototype.stopAllRobotFunctions = function(callback) {
+  // Stop autonomous following and brake before the aggregate shutdown service.
+  // Follow commands are deliberately not queued across reconnects.
+  this.sendFollowCommand('stop');
+  this.emergencyStop();
+  this.sendGuideCommand('stop');
+  this.sendMusicCommand('stop');
+  this.stopTTS();
+  this.callService('/stop_all', {}, function(res) {
+    if (callback) callback(res);
+  });
 };
 
 /** 通知机器人端用户正在遥控（暂停语音控制的运动指令，避免 /cmd_vel 冲突） */
@@ -847,10 +1362,28 @@ RosBridge.prototype.queryStatus = function() {
 
 /** 取消导航目标 */
 RosBridge.prototype.cancelNavigation = function() {
+  this.sendGuideCommand('stop');
   // 发布一个空的 goal_pose 来取消当前导航
   // Nav2 也支持通过 action client cancel，但 rosbridge 不直接支持 action
   // 使用 Nav2 的 cancel 服务
   this.callService('/navigate_to_pose/_action/cancel_goal', {});
+};
+
+RosBridge.prototype.subscribeGuideStatus = function(ownerId) {
+  this._guideStatusOwners[ownerId || '_legacy'] = true;
+  this._guideStatusSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/guide/status', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeGuideStatus = function(ownerId) {
+  delete this._guideStatusOwners[ownerId || '_legacy'];
+  for (var key in this._guideStatusOwners) {
+    if (this._guideStatusOwners.hasOwnProperty(key)) return;
+  }
+  this._guideStatusSubscribed = false;
+  if (this.connected) this._unsubscribe('/guide/status');
 };
 
 /** 订阅 Nav2 导航 action 状态（检测导航完成/失败，自动恢复语音控制） */
@@ -877,6 +1410,21 @@ RosBridge.prototype.subscribeMap = function() {
   if (this.connected) {
     this._subscribeMapInternal();
   }
+};
+
+/**
+ * Recreate the ROS subscription after map_server is online. The rosbridge
+ * version on the robot chooses QoS when it creates the subscription, so a
+ * subscription created before map_server exists remains volatile.
+ */
+RosBridge.prototype.refreshMapSubscription = function() {
+  var self = this;
+  this._mapSubscribed = true;
+  if (!this.connected) return;
+  this._unsubscribe('/map');
+  setTimeout(function() {
+    if (self.connected && self._mapSubscribed) self._subscribeMapInternal();
+  }, 250);
 };
 
 /** 取消订阅地图话题 */
@@ -945,31 +1493,109 @@ RosBridge.prototype.saveMap = function(mapName, callback) {
   if (mapName.indexOf('/') === -1) {
     fullPath = '/home/sunrise/ros_car/maps/' + mapName;
   }
-  // slam_toolbox/srv/SaveMap 的请求格式: { name: { data: "绝对路径（不含.yaml后缀）" } }
-  this.callService('/slam_toolbox/save_map', { name: { data: fullPath } }, function(res) {
-    if (callback) callback(res);
-  });
+  // map_saver waits only two seconds while SLAM publishes /map every five
+  // seconds. Retry across a full publish interval and return service values,
+  // not rosbridge's transport-level result flag.
+  var self = this;
+  var attempt = 0;
+  var maxAttempts = 3;
+  var trySave = function() {
+    attempt++;
+    self.callService('/slam_toolbox/save_map', { name: { data: fullPath } }, function(response) {
+      var values = response && response.values ? response.values : response;
+      var transportOk = !response || response.result !== false;
+      var saved = transportOk && values && (values.result === 0 || values.result === true);
+      if (saved) {
+        // A new map is valid for pose-graph localization only when both the
+        // occupancy grid and serialized SLAM graph are present.
+        self.serializeMapGraph(fullPath, function(graphResult) {
+          var graphSaved = graphResult &&
+            (graphResult.result === 0 || graphResult.result === true);
+          if (graphSaved) {
+            if (callback) callback(values);
+            return;
+          }
+          self.discardRemoteMap(mapName, function() {
+            if (callback) callback({ result: 255, message: 'Pose graph save failed' });
+          });
+        });
+        return;
+      }
+      if (attempt >= maxAttempts) {
+        if (callback) callback(values || null);
+        return;
+      }
+      setTimeout(trySave, 700);
+    }, 45000);
+  };
+  trySave();
 };
 
-/** 加载地图并启动导航 (通过 r3plus_manager 传入地图路径)
- *  🔧 修复：先停止当前导航再启动，防止第二次导航加载失败
- */
-RosBridge.prototype.loadMap = function(mapName, callback) {
+/** Save the SLAM pose graph alongside a newly saved occupancy grid. */
+RosBridge.prototype.serializeMapGraph = function(mapName, callback) {
+  var fullPath = mapName;
+  if (mapName.indexOf('/') === -1) {
+    fullPath = '/home/sunrise/ros_car/maps/' + mapName;
+  }
+  this.callService('/slam_toolbox/serialize_map', { filename: fullPath }, function(response) {
+    var values = response && response.values ? response.values : response;
+    var saved = !!values && (values.result === 0 || values.result === true);
+    if (callback) callback(saved ? values : (values || null));
+  }, 45000);
+};
+
+/** 加载地图并启动导航。先停止旧导航，确保切换地图时不会复用旧进程。 */
+RosBridge.prototype.loadMap = function(mapName, options, callback) {
   var self = this;
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  options = options || {};
   // 地图路径映射：mapName → 完整路径
   var mapPath = mapName;
   if (mapName.indexOf('/') === -1) {
     mapPath = '/home/sunrise/ros_car/maps/' + mapName + '.yaml';
   }
 
-  // 🔧 先尝试停止当前导航（如果正在运行），防止重复启动冲突
-  // 不等 stop 完成，直接发请求即可——r3plus_manager 内部会先清理再启动
-  this.callService('/stop_navigation', {}, function() {
-    // stop 请求发出后，立即启动导航（r3plus_manager 的 launch 方法会先 kill_stale_processes）
-    self.callService('/r3plus/launch', { name: 'navigation:' + mapPath }, function(res) {
-      if (callback) callback(res);
+  var anchor = options.localizationPose || options.initialPose || null;
+  var launchTarget = mapPath;
+  if (anchor && isFinite(Number(anchor.x)) && isFinite(Number(anchor.y)) &&
+      isFinite(Number(anchor.yaw))) {
+    launchTarget += '|' + Number(anchor.x).toFixed(6) + '|' +
+      Number(anchor.y).toFixed(6) + '|' + Number(anchor.yaw).toFixed(6);
+  }
+
+  var launchNavigation = function() {
+    self.callService('/r3plus/launch', { name: 'navigation:' + launchTarget }, function(res) {
+      var values = res && res.values ? res.values : res;
+      var message = values && values.message ? values.message :
+        (res && res.message ? res.message : '');
+      var success = null;
+
+      if (values && typeof values.success === 'boolean') {
+        success = values.success;
+      } else if (values && (values.success === 'true' || values.success === 'false')) {
+        // Some rosbridge deployments serialize service booleans as strings.
+        success = values.success === 'true';
+      } else if (values && (values.result === true || values.result === 0)) {
+        // 兼容旧版服务返回结构。
+        success = true;
+      } else if (values && values.result === false) {
+        success = false;
+      }
+      if (res && (res.result === false || res.result === 'false')) success = false;
+
+      if (callback) {
+        callback({
+          success: success,
+          pending: success === null,
+          message: message
+        });
+      }
     });
-  });
+  };
+  this.callService('/stop_navigation', {}, launchNavigation);
 };
 
 // ============ 功能接口 ============
@@ -1057,7 +1683,18 @@ RosBridge.prototype.unsubscribeAsrText = function() {
 /** 启动指定功能 */
 RosBridge.prototype.startFeature = function(featureName, callback) {
   var serviceName = '/start_' + featureName;
+  var self = this;
   this.callService(serviceName, {}, function(res) {
+    // rosbridge service replies are normally wrapped in `values`; callers
+    // already support both shapes, but follow's transport gate used only the
+    // legacy unwrapped form and then discarded every real status update.
+    var values = res && (res.values || res);
+    if (featureName === 'follow' && values && values.success === true) {
+      // Retained follow status from a previous transport generation must not
+      // revive an old target. Accept statuses only after this explicit start.
+      self._followAcceptConnectId = self._connectId;
+      self._globalDataCache.follow_status = null;
+    }
     if (callback) callback(res);
   });
 };
@@ -1120,6 +1757,120 @@ RosBridge.prototype.publishUserControl = function(state) {
   });
 };
 
+RosBridge.prototype.subscribeFollowStatus = function() {
+  this._followStatusSubscribed = true;
+  if (this.connected) this._subscribe('/follow/status', 'std_msgs/msg/String');
+};
+
+RosBridge.prototype.unsubscribeFollowStatus = function() {
+  this._followStatusSubscribed = false;
+  if (this.connected) this._unsubscribe('/follow/status');
+};
+
+RosBridge.prototype.subscribeGestureStatus = function() {
+  this._gestureStatusSubscribed = true;
+  if (this.connected) this._subscribe('/gesture/status', 'std_msgs/msg/String');
+};
+
+RosBridge.prototype.unsubscribeGestureStatus = function() {
+  this._gestureStatusSubscribed = false;
+  if (this.connected) this._unsubscribe('/gesture/status');
+};
+
+RosBridge.prototype.subscribeExhibitVision = function() {
+  this._exhibitSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/exhibit/status', 'std_msgs/msg/String');
+    this._subscribe('/exhibit/recognition', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeExhibitVision = function() {
+  this._exhibitSubscribed = false;
+  if (this.connected) {
+    this._unsubscribe('/exhibit/status');
+    this._unsubscribe('/exhibit/recognition');
+  }
+};
+
+RosBridge.prototype.publishExhibitCatalog = function(catalog) {
+  var payload = Array.isArray(catalog) ? { ocrItems: catalog } : (catalog || {});
+  this.publish('/exhibit/catalog', 'std_msgs/msg/String', {
+    data: JSON.stringify({
+      ocrItems: payload.ocrItems || payload.items || []
+    })
+  });
+};
+
+RosBridge.prototype.requestExhibitRecognition = function(requestId) {
+  requestId = requestId || ('exhibit_' + Date.now());
+  this.publish('/exhibit/command', 'std_msgs/msg/String', {
+    data: JSON.stringify({ action: 'recognize_ocr', requestId: requestId })
+  });
+  return requestId;
+};
+
+RosBridge.prototype.sendFollowCommand = function(command) {
+  this.publish('/follow/command', 'std_msgs/msg/String', {
+    data: JSON.stringify({ command: command, at: Date.now() })
+  });
+};
+
+RosBridge.prototype.publishFollowContext = function(context) {
+  this.publish('/follow/context', 'std_msgs/msg/String', {
+    data: JSON.stringify(context || {})
+  });
+};
+
+RosBridge.prototype.listRemoteMaps = function(callback) {
+  this.launchNode('maps:list', function(res) {
+    var values = res && res.values ? res.values : res;
+    var success = values && typeof values.success === 'boolean' ? values.success : false;
+    var message = values && values.message ? values.message : '';
+    var items = [];
+    if (success) {
+      try {
+        var payload = JSON.parse(message || '{}');
+        items = Array.isArray(payload.items) ? payload.items : [];
+      } catch (e) {
+        success = false;
+        message = 'Remote map list format is invalid';
+      }
+    }
+    if (callback) callback({ success: success, items: items, message: message });
+  });
+};
+
+RosBridge.prototype.deleteRemoteMap = function(mapName, callback) {
+  this.launchNode('maps:delete:' + String(mapName || ''), function(res) {
+    var values = res && res.values ? res.values : res;
+    var success = values && typeof values.success === 'boolean' ? values.success : false;
+    var message = values && values.message ? values.message : '';
+    if (callback) callback({ success: success, message: message });
+  });
+};
+
+RosBridge.prototype.discardRemoteMap = function(mapName, callback) {
+  this.launchNode('maps:discard:' + String(mapName || ''), function(res) {
+    var values = res && res.values ? res.values : res;
+    var success = values && typeof values.success === 'boolean' ? values.success : false;
+    var message = values && values.message ? values.message : '';
+    if (callback) callback({ success: success, message: message });
+  });
+};
+
+RosBridge.prototype.publishClientLifecycle = function(
+    state, leaseSeconds, sessionId) {
+  this.publish('/client_lifecycle', 'std_msgs/msg/String', {
+    data: JSON.stringify({
+      state: state || 'foreground',
+      leaseSeconds: Number(leaseSeconds || 0),
+      sessionId: String(sessionId || ''),
+      at: Date.now()
+    })
+  });
+};
+
 /**
  * 发布语音控制配置到 /voice_config 话题
  * @param {object} config - 配置对象，支持字段：
@@ -1153,12 +1904,167 @@ RosBridge.prototype.publishTTSConfig = function(config) {
 /**
  * 发布点位列表到 /waypoints 话题
  * voice_control_node 订阅此话题，支持语音导航到自定义点位
- * @param {Array} waypoints - 点位数组，每项 { name, x, y, yaw }
+ * @param {Array} waypoints - 点位数组，每项 { id, name, mapName, x, y, yaw, explainText }
  */
 RosBridge.prototype.publishWaypoints = function(waypoints) {
   this.publish('/waypoints', 'std_msgs/msg/String', {
     data: JSON.stringify(waypoints || [])
   });
+};
+
+RosBridge.prototype.subscribeAsrStatus = function() {
+  this._asrStatusSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/asr_status', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeAsrStatus = function() {
+  this._asrStatusSubscribed = false;
+  if (this.connected) {
+    this._unsubscribe('/asr_status');
+  }
+};
+
+RosBridge.prototype.ensureBase = function(callback) {
+  this.callService('/ensure_base', {}, function(res) {
+    if (callback) callback(res);
+  });
+};
+
+RosBridge.prototype.subscribeMusic = function() {
+  this._musicSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/music/status', 'std_msgs/msg/String');
+    this._subscribe('/music/library', 'std_msgs/msg/String');
+    this._subscribe('/music/command_result', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeMusic = function() {
+  this._musicSubscribed = false;
+  if (this.connected) {
+    this._unsubscribe('/music/status');
+    this._unsubscribe('/music/library');
+    this._unsubscribe('/music/command_result');
+  }
+};
+
+RosBridge.prototype.subscribeLlmStatus = function() {
+  this._llmStatusSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/llm_status', 'std_msgs/msg/String');
+    this._subscribe('/llm_response', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeLlmStatus = function() {
+  this._llmStatusSubscribed = false;
+  if (this.connected) {
+    this._unsubscribe('/llm_status');
+    this._unsubscribe('/llm_response');
+  }
+};
+
+RosBridge.prototype.subscribeVoiceRuntimeStatus = function(ownerId) {
+  this._voiceRuntimeOwners[ownerId || '_default'] = true;
+  this._voiceRuntimeSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/voice/runtime_status', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeVoiceRuntimeStatus = function(ownerId) {
+  delete this._voiceRuntimeOwners[ownerId || '_default'];
+  this._voiceRuntimeSubscribed =
+    Object.keys(this._voiceRuntimeOwners).length > 0;
+  if (this._voiceRuntimeSubscribed) return;
+  if (this.connected) {
+    this._unsubscribe('/voice/runtime_status');
+  }
+};
+
+RosBridge.prototype.subscribeConversation = function(ownerId) {
+  this._conversationOwners[ownerId || '_default'] = true;
+  this._conversationSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/conversation/event', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeConversation = function(ownerId) {
+  delete this._conversationOwners[ownerId || '_default'];
+  this._conversationSubscribed =
+    Object.keys(this._conversationOwners).length > 0;
+  if (!this._conversationSubscribed && this.connected) {
+    this._unsubscribe('/conversation/event');
+  }
+};
+
+RosBridge.prototype.subscribeAudioStatus = function(ownerId) {
+  this._audioStatusOwners[ownerId || '_default'] = true;
+  this._audioStatusSubscribed = true;
+  if (this.connected) {
+    this._subscribe('/audio/status', 'std_msgs/msg/String');
+  }
+};
+
+RosBridge.prototype.unsubscribeAudioStatus = function(ownerId) {
+  delete this._audioStatusOwners[ownerId || '_default'];
+  this._audioStatusSubscribed =
+    Object.keys(this._audioStatusOwners).length > 0;
+  if (!this._audioStatusSubscribed && this.connected) {
+    this._unsubscribe('/audio/status');
+  }
+};
+
+RosBridge.prototype.sendMusicCommand = function(action, extra) {
+  var payload = extra || {};
+  payload.action = action;
+  payload.requestId = payload.requestId || ('music_' + Date.now());
+  this.publish('/music/command', 'std_msgs/msg/String', {
+    data: JSON.stringify(payload)
+  });
+  return payload.requestId;
+};
+
+RosBridge.prototype.requestLlmTest = function(type) {
+  this.publish('/llm/test', 'std_msgs/msg/String', {
+    data: JSON.stringify({
+      requestId: 'llm_test_' + Date.now(),
+      type: type === 'model' ? 'model' : 'search'
+    })
+  });
+};
+
+RosBridge.prototype.publishTourRoutes = function(routes) {
+  this.publish('/tour_routes', 'std_msgs/msg/String', {
+    data: JSON.stringify(routes || [])
+  });
+};
+
+RosBridge.prototype.publishGuideConfigs = function(configs) {
+  this.publish('/guide_configs', 'std_msgs/msg/String', {
+    data: JSON.stringify(configs || {})
+  });
+};
+
+RosBridge.prototype.publishGuideContext = function(context) {
+  this.publish('/guide_context', 'std_msgs/msg/String', {
+    data: JSON.stringify(context || {})
+  });
+};
+
+RosBridge.prototype.sendGuideCommand = function(action, payload) {
+  var command = payload || {};
+  command.action = action;
+  if (!command.requestId) {
+    command.requestId = 'wx_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+  }
+  this.publish('/guide/command', 'std_msgs/msg/String', {
+    data: JSON.stringify(command)
+  });
+  return command.requestId;
 };
 
 module.exports = new RosBridge();

@@ -24,6 +24,7 @@ UDP 发现：监听 9091 端口
 """
 
 import os
+import shutil
 import subprocess
 import signal
 import threading
@@ -32,9 +33,11 @@ import socket
 import time
 
 import rclpy
+import yaml
 from rclpy.node import Node
 from std_srvs.srv import Trigger
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, String
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 
 try:
     from r3plus_interfaces.srv import Launch as LaunchSrv
@@ -64,7 +67,7 @@ LAUNCH_CONFIG = {
         'launch_file': 'all_sensors.launch.py',
         'args': 'use_slam:=false use_nav2:=true',
         'description': 'Nav2 导航 (全栈含驱动)',
-        'conflicts_with': ['base', 'slam'],
+        'conflicts_with': ['base', 'slam', 'follow', 'gesture'],
         'default_map': '/home/sunrise/ros_car/maps/my_map.yaml',
     },
     'follow': {
@@ -81,21 +84,36 @@ LAUNCH_CONFIG = {
         'launch_file_nodriver': 'gesture_control_nodriver.launch.py',
         'args': '',
         'description': '手势控制 (BPU手势管线)',
-        'conflicts_with': ['follow'],
+        'conflicts_with': ['follow', 'navigation'],
     },
     'voice': {
         'package': 'yahboomcar_ctrl',
         'launch_file': 'voice_control.launch.py',
-        'args': '',
+        'args': 'start_tts:=false',
         'description': '语音交互 (SenseVoice+LLM+TTS)',
         'conflicts_with': [],
     },
-    'vision': {
-        'package': 'r3plus_bringup',
-        'launch_file': 'bringup.launch.py',
+    'guide': {
+        'package': 'yahboomcar_ctrl',
+        'launch_file': 'guide_runtime.launch.py',
         'args': '',
-        'description': '视觉识别 (功能开发中)',
+        'description': '展厅导览控制器 + TTS 单例',
         'conflicts_with': [],
+    },
+    'music': {
+        'package': 'yahboomcar_ctrl',
+        'launch_file': 'music_runtime.launch.py',
+        'args': '',
+        'description': '本地音乐曲库、上传与播放',
+        'conflicts_with': [],
+    },
+    'vision': {
+        'package': 'yahboomcar_ctrl',
+        'launch_file': 'exhibit_vision.launch.py',
+        'launch_file_overlay': 'exhibit_vision_overlay.launch.py',
+        'args': '',
+        'description': '展品视觉识别与讲解',
+        'conflicts_with': ['follow', 'gesture'],
     },
 }
 
@@ -119,12 +137,16 @@ STALE_PROCESSES = [
     'ekf_node',
     'ekf_filter_node',
     'hobot_dosod',
+    'exhibit_vision',
     'person_follower',
     'slam_toolbox',
     'r3plus_driver',
     'gesture_control',
+    'gesture_remap',
     'voice_control',
     'tts_player',
+    'tour_guide',
+    'music_player',
     'sensevoice',
     'sensevoice_ros2',
     'hobot_usb_cam',
@@ -142,6 +164,12 @@ BAT_VOLT_CUTOFF = 10.5
 UDP_PORT = 9091
 UDP_BROADCAST_INTERVAL = 2.0
 UDP_PROBE_MAGIC = b'R3PLUS_DISCOVER'
+VOICE_CACHE_PATH = '/home/sunrise/.config/r3plus/voice_runtime.json'
+AEC_SOURCE_NAME = 'r3plus_aec_source'
+AEC_SINK_NAME = 'r3plus_aec_sink'
+NEWMINE_PULSE_PREFIX = 'alsa_input.usb-MUSIC-BOOST_Newmine-'
+NEWMINE_ALSA_DEVICE = 'plughw:CARD=Newmine,DEV=0'
+SPEAKER_ALSA_DEVICE = 'plughw:CARD=duplexaudio,DEV=0'
 
 
 def voltage_to_percent(voltage):
@@ -176,6 +204,31 @@ def get_broadcast_addr():
     except Exception:
         pass
     return '255.255.255.255'
+
+
+def process_cmdline_contains(fragment):
+    """Check the real process table without matching the checker itself."""
+    try:
+        entries = os.listdir('/proc')
+    except OSError:
+        return False
+    expected = str(fragment or '').strip()
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open('/proc/' + entry + '/cmdline', 'rb') as cmdline_file:
+                command_parts = cmdline_file.read().split(b'\0')
+            for part in command_parts:
+                if not part:
+                    continue
+                executable_name = os.path.basename(
+                    part.decode('utf-8', 'ignore'))
+                if executable_name in (expected, expected + '.py'):
+                    return True
+        except (OSError, PermissionError):
+            continue
+    return False
 
 
 def kill_stale_processes(logger=None, exclude_pids=None):
@@ -270,6 +323,51 @@ def kill_stale_processes(logger=None, exclude_pids=None):
         logger.info('[cleanup] 残留进程清理完成')
 
 
+MODE_SWITCH_PROCESSES = [
+    'all_sensors.launch.py',
+    'slam_toolbox',
+    'map_server',
+    'amcl',
+    'controller_server',
+    'planner_server',
+    'bt_navigator',
+    'behavior_server',
+    'smoother_server',
+    'waypoint_follower',
+    'lifecycle_manager',
+    'wall_escape_server',
+]
+
+
+def stop_mapping_navigation_processes(logger=None):
+    """Stop every mapping/navigation process before switching modes."""
+    if logger:
+        logger.info('[mode switch] stopping mapping/navigation processes')
+    for sig in ('-TERM', '-KILL'):
+        for proc_name in MODE_SWITCH_PROCESSES:
+            try:
+                subprocess.run(
+                    ['pkill', sig, '-f', proc_name],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            except Exception:
+                pass
+        if sig == '-TERM':
+            time.sleep(2.0)
+
+    for proc_name in MODE_SWITCH_PROCESSES:
+        try:
+            remaining = subprocess.run(
+                ['pgrep', '-f', proc_name],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            if remaining.returncode == 0:
+                if logger:
+                    logger.error('[mode switch] still running: ' + proc_name)
+                return False
+        except Exception:
+            return False
+    return True
+
+
 class NodeManager:
     """管理 ROS2 节点进程的启停"""
 
@@ -277,10 +375,55 @@ class NodeManager:
         self._processes = {}
         self._lock = threading.Lock()
         self._logger = logger
+        self._child_environment = self._load_child_environment()
+
+    @staticmethod
+    def _load_child_environment():
+        command = (
+            'source /opt/ros/humble/setup.bash && '
+            'source /opt/tros/humble/setup.bash && '
+            'source /home/sunrise/ros_car/install/setup.bash && env -0')
+        result = subprocess.run(
+            ['/bin/bash', '-c', command], capture_output=True, timeout=10)
+        if result.returncode != 0:
+            raise RuntimeError(
+                'Failed to load ROS/TROS environment: ' +
+                result.stderr.decode(errors='replace').strip())
+        environment = dict(os.environ)
+        for entry in result.stdout.split(b'\0'):
+            if b'=' not in entry:
+                continue
+            key, value = entry.split(b'=', 1)
+            environment[key.decode(errors='replace')] = value.decode(
+                errors='replace')
+        runtime_dir = '/run/user/%d' % os.getuid()
+        environment.setdefault('XDG_RUNTIME_DIR', runtime_dir)
+        environment.setdefault(
+            'PULSE_SERVER', 'unix:' + runtime_dir + '/pulse/native')
+        return environment
 
     def _log(self, msg):
         if self._logger:
             self._logger.info(msg)
+
+    def _validate_navigation_map(self, map_path):
+        map_path = os.path.abspath(os.path.expanduser(str(map_path or '')))
+        if not os.path.isfile(map_path):
+            return None, 'Map file not found: ' + map_path
+        try:
+            with open(map_path, 'r', encoding='utf-8') as map_file:
+                map_config = yaml.safe_load(map_file) or {}
+            image_path = str(map_config.get('image', '')).strip()
+            if not image_path:
+                return None, 'Map image is missing from yaml: ' + map_path
+            image_path = os.path.expanduser(image_path)
+            if not os.path.isabs(image_path):
+                image_path = os.path.join(os.path.dirname(map_path), image_path)
+            if not os.path.isfile(image_path):
+                return None, 'Map image not found: ' + os.path.abspath(image_path)
+        except Exception as exc:
+            return None, 'Invalid map yaml: ' + str(exc)
+        return map_path, None
 
     def launch(self, name, extra_args=None):
         """启动节点，支持 "name:arg" 格式传入参数
@@ -302,8 +445,26 @@ class NodeManager:
             config = LAUNCH_CONFIG.get(name)
             if not config:
                 return {'success': False, 'message': 'Unknown node: ' + str(name)}
+            merged_args = {**parsed_args, **(extra_args or {})}
+            if name == 'navigation':
+                requested_map = merged_args.get('map') or config.get('default_map', '')
+                requested_map, map_error = self._validate_navigation_map(requested_map)
+                if map_error:
+                    self._log('[launch navigation] ' + map_error)
+                    return {'success': False, 'message': map_error}
+                merged_args['map'] = requested_map
             if name in self._processes and self._processes[name].poll() is None:
                 return {'success': True, 'message': name + ' already running'}
+
+            # SLAM and Nav2 both publish /map. Switch them synchronously so
+            # no stale launch process can overlap the next mode.
+            if name in ('slam', 'navigation'):
+                if not stop_mapping_navigation_processes(self._logger):
+                    return {'success': False, 'message': 'Failed to stop previous mapping/navigation mode'}
+                for mode_name in ('slam', 'navigation'):
+                    proc = self._processes.get(mode_name)
+                    if proc is not None and proc.poll() is not None:
+                        del self._processes[mode_name]
 
             # 停止冲突节点（不再通用清理，避免杀掉刚启动的进程）
             for conflict in config.get('conflicts_with', []):
@@ -315,7 +476,8 @@ class NodeManager:
             # voice_control 的 _launch_sub_mode 不经过 manager，需要 pkill 清理
             if name in ('follow', 'gesture'):
                 stale_names = ['person_follower'] if name == 'gesture' else [
-                    'hand_lmk_detection', 'hand_gesture_detection', 'gesture_control'
+                    'hand_lmk_detection', 'hand_gesture_detection',
+                    'gesture_control', 'gesture_remap'
                 ]
                 for stale in stale_names:
                     try:
@@ -325,42 +487,14 @@ class NodeManager:
                     except Exception:
                         pass
 
-            # navigation 模式启动前，异步清理残留进程
-            # 防止第二次导航时 lifecycle 节点卡住导致加载失败
-            if name == 'navigation':
-                # 快照当前管理的 PID（在异步线程中使用）
-                _nav_exclude_pids = self._get_managed_pids()
-                def _async_cleanup_and_launch():
-                    kill_stale_processes(self._logger, exclude_pids=_nav_exclude_pids)
-                    time.sleep(1)  # 等待残留进程完全退出
-                    try:
-                        cmd = ['ros2', 'launch', config['package'], config['launch_file']]
-                        if config.get('args'):
-                            cmd.extend(config['args'].split())
-                        merged_args = {**parsed_args, **(extra_args or {})}
-                        for k, v in merged_args.items():
-                            cmd.append(k + ':=' + v)
-                        if name == 'navigation' and 'map' not in merged_args:
-                            default_map = config.get('default_map', '')
-                            if default_map:
-                                cmd.append('map:=' + default_map)
-                        self._log('[async launch ' + name + '] cmd: ' + ' '.join(cmd))
-                        log_path = '/tmp/r3plus_' + name + '.log'
-                        log_f = open(log_path, 'w')
-                        proc = subprocess.Popen(
-                            cmd, stdout=log_f, stderr=subprocess.STDOUT,
-                            preexec_fn=os.setsid, cwd=os.path.expanduser("~/ros_car/maps"))
-                        self._processes[name] = proc
-                        self._log('[async launch ' + name + '] PID=' + str(proc.pid))
-                    except Exception as e:
-                        self._log('[async launch ' + name + '] error: ' + str(e))
-                threading.Thread(target=_async_cleanup_and_launch, daemon=True).start()
-                return {'success': True, 'message': name + ' starting (cleanup in progress)'}
-
             try:
                 # follow/gesture: 如果 voice 正在运行，使用 nodriver 版本避免底盘驱动冲突
                 launch_file = config['launch_file']
-                if name in ('follow', 'gesture') and 'voice' in self._processes and self._processes['voice'].poll() is None:
+                shared_driver_running = (
+                    ('voice' in self._processes and
+                     self._processes['voice'].poll() is None) or
+                    process_cmdline_contains('r3plus_driver'))
+                if name in ('follow', 'gesture') and shared_driver_running:
                     nodriver = config.get('launch_file_nodriver')
                     if nodriver:
                         launch_file = nodriver
@@ -371,7 +505,6 @@ class NodeManager:
                     cmd.extend(config['args'].split())
 
                 # 合并额外参数 (extra_args > parsed_args)
-                merged_args = {**parsed_args, **(extra_args or {})}
                 for k, v in merged_args.items():
                     cmd.append(k + ':=' + v)
 
@@ -386,7 +519,9 @@ class NodeManager:
                 log_f = open(log_path, 'w')
                 proc = subprocess.Popen(
                     cmd, stdout=log_f, stderr=subprocess.STDOUT,
-                    preexec_fn=os.setsid, cwd=os.path.expanduser("~/ros_car/maps"))
+                    preexec_fn=os.setsid,
+                    cwd=os.path.expanduser("~/ros_car/maps"),
+                    env=self._child_environment)
                 self._processes[name] = proc
                 self._log('[launch ' + name + '] PID=' + str(proc.pid))
                 return {'success': True, 'message': name + ' launched (PID ' + str(proc.pid) + ')'}
@@ -430,6 +565,11 @@ class NodeManager:
         if not name:
             return {'success': False, 'message': 'Empty node name'}
         with self._lock:
+            if name == 'all':
+                for running_name in list(self._processes.keys())[::-1]:
+                    self._kill_process(running_name)
+                kill_stale_processes(self._logger)
+                return {'success': True, 'message': 'all managed functions terminated'}
             if name not in self._processes:
                 # 只有 navigation 相关才清理残留进程（lifecycle 节点容易卡住）
                 if name == 'navigation':
@@ -534,9 +674,10 @@ class UdpDiscovery:
         pct = int(voltage_to_percent(battery)) if battery > 0 else 0
         return json.dumps({
             'name': socket.gethostname(),
-            'model': 'R3 PLUS',
+            'model': '展厅导览机器人',
             'ip': get_local_ip(),
             'rosbridge_port': 9090,
+            'music_http_port': 8091,
             'battery': pct,
         })
 
@@ -587,7 +728,46 @@ class R3PlusManagerNode(Node):
     def __init__(self):
         super().__init__('r3plus_manager')
 
+        # Every launch process must see the same per-user PulseAudio server.
+        # systemd services do not always inherit these session variables.
+        os.environ.update(self._pulse_environment())
         self._manager = NodeManager(logger=self.get_logger())
+        self._voice_cache = self._load_voice_cache()
+        cached_qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._voice_cache_pub = self.create_publisher(
+            String, '/voice/config_cached', cached_qos)
+        self._tts_cache_pub = self.create_publisher(
+            String, '/tts/config_cached', cached_qos)
+        self.create_subscription(
+            String, '/voice_config', self._cache_voice_config, 10)
+        self.create_subscription(
+            String, '/tts_config', self._cache_tts_config, 10)
+        self._audio_status_pub = self.create_publisher(
+            String, '/audio/status', cached_qos)
+        self._audio_retry_at = 0.0
+        self._audio_status = self._setup_audio_runtime()
+        self._audio_status_timer = self.create_timer(
+            2.0, self._publish_audio_status)
+        self._publish_cached_voice_configs()
+        self._publish_audio_status()
+
+        # Arm only after the first rosbridge client connects. Once armed, an
+        # empty client set for the full grace period is treated as a real app
+        # disconnect and all managed robot features are stopped.
+        self._rosbridge_port = 9090
+        self._client_disconnect_grace = 3.0
+        self._client_monitor_armed = False
+        self._client_last_seen = 0.0
+        self._client_disconnect_handled = False
+        self._client_background_until = 0.0
+        self._client_background_session = ''
+        self.create_subscription(
+            String, '/client_lifecycle', self._handle_client_lifecycle, 10)
+        self._client_monitor_timer = self.create_timer(
+            1.0, self._monitor_rosbridge_clients)
 
         # ---- 电池 ----
         self._battery_voltage = 0.0
@@ -614,6 +794,10 @@ class R3PlusManagerNode(Node):
 
         self._status_srv = self.create_service(
             Trigger, '/r3plus/status', self._handle_status)
+        self._stop_all_srv = self.create_service(
+            Trigger, '/stop_all', self._handle_stop_all)
+        self._ensure_base_srv = self.create_service(
+            Trigger, '/ensure_base', self._handle_ensure_base)
 
         # ---- UDP 发现 ----
         self._discovery = UdpDiscovery(self._get_battery)
@@ -622,6 +806,334 @@ class R3PlusManagerNode(Node):
 
         self.get_logger().info('R3 PLUS Manager started')
         self.get_logger().info('Available nodes: ' + str(list(LAUNCH_CONFIG.keys())))
+
+    def _load_voice_cache(self):
+        try:
+            with open(VOICE_CACHE_PATH, 'r', encoding='utf-8') as cache_file:
+                data = json.load(cache_file)
+            if isinstance(data, dict):
+                return {
+                    'voice': data.get('voice') if isinstance(data.get('voice'), dict) else {},
+                    'tts': data.get('tts') if isinstance(data.get('tts'), dict) else {},
+                }
+        except (OSError, ValueError):
+            pass
+        return {'voice': {}, 'tts': {}}
+
+    def _persist_voice_cache(self):
+        directory = os.path.dirname(VOICE_CACHE_PATH)
+        temporary = VOICE_CACHE_PATH + '.tmp'
+        try:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            with open(temporary, 'w', encoding='utf-8') as cache_file:
+                json.dump(self._voice_cache, cache_file, ensure_ascii=False)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, VOICE_CACHE_PATH)
+            os.chmod(VOICE_CACHE_PATH, 0o600)
+        except OSError as exc:
+            self.get_logger().warn('Unable to persist voice configuration: %s' % exc)
+
+    def _cache_config(self, kind, msg):
+        try:
+            config = json.loads(msg.data or '{}')
+            if not isinstance(config, dict):
+                raise ValueError('configuration must be an object')
+        except (ValueError, TypeError) as exc:
+            self.get_logger().warn('Ignored invalid %s configuration: %s' % (kind, exc))
+            return
+        if self._voice_cache.get(kind) == config:
+            return
+        self._voice_cache[kind] = config
+        self._persist_voice_cache()
+        self._publish_cached_voice_configs()
+        self.get_logger().info(
+            'Cached %s configuration: configId=%s revision=%s' % (
+                kind,
+                config.get('configId') or config.get('config_id') or '',
+                config.get('revision', 0)))
+
+    def _cache_voice_config(self, msg):
+        self._cache_config('voice', msg)
+
+    def _cache_tts_config(self, msg):
+        self._cache_config('tts', msg)
+
+    def _publish_cached_voice_configs(self):
+        for kind, publisher in (
+                ('voice', self._voice_cache_pub), ('tts', self._tts_cache_pub)):
+            config = self._voice_cache.get(kind) or {}
+            if not config:
+                continue
+            cached = dict(config)
+            cached['source'] = 'manager_cache'
+            message = String()
+            message.data = json.dumps(cached, ensure_ascii=False)
+            publisher.publish(message)
+
+    @staticmethod
+    def _pulse_environment():
+        environment = dict(os.environ)
+        runtime_dir = '/run/user/%d' % os.getuid()
+        environment.setdefault('XDG_RUNTIME_DIR', runtime_dir)
+        environment.setdefault('PULSE_SERVER', 'unix:' + runtime_dir + '/pulse/native')
+        return environment
+
+    def _pactl(self, *args):
+        return subprocess.run(
+            ['pactl'] + list(args),
+            capture_output=True, text=True, timeout=5,
+            env=self._pulse_environment())
+
+    def _pulse_name_exists(self, object_type, name):
+        result = self._pactl('list', 'short', object_type)
+        if result.returncode != 0:
+            return False
+        return any(
+            len(line.split('\t')) > 1 and line.split('\t')[1] == name
+            for line in result.stdout.splitlines())
+
+    def _pulse_names(self, object_type):
+        result = self._pactl('list', 'short', object_type)
+        if result.returncode != 0:
+            return []
+        return [
+            fields[1] for fields in (
+                line.split('\t') for line in result.stdout.splitlines())
+            if len(fields) > 1
+        ]
+
+    def _find_newmine_pulse_source(self):
+        return next((
+            name for name in self._pulse_names('sources')
+            if name.startswith(NEWMINE_PULSE_PREFIX)), '')
+
+    def _default_pulse_sink(self):
+        sinks = self._pulse_names('sinks')
+        if not sinks:
+            return ''
+        result = self._pactl('get-default-sink')
+        default_sink = result.stdout.strip() if result.returncode == 0 else ''
+        if default_sink in sinks:
+            return default_sink
+        return next((name for name in sinks if not name.endswith('.monitor')), '')
+
+    @staticmethod
+    def _alsa_card_available(command, card_name):
+        if not shutil.which(command):
+            return False
+        try:
+            result = subprocess.run(
+                [command, '-l'], capture_output=True, text=True, timeout=4)
+            output = (result.stdout + result.stderr).lower()
+            return result.returncode == 0 and card_name.lower() in output
+        except Exception:
+            return False
+
+    def _hardware_source_available(self, source):
+        if source.startswith('alsa_input.'):
+            return self._pulse_name_exists('sources', source)
+        if source == NEWMINE_ALSA_DEVICE:
+            return self._alsa_card_available('arecord', 'Newmine')
+        return False
+
+    def _hardware_sink_available(self, sink):
+        if sink.startswith('alsa_output.'):
+            return self._pulse_name_exists('sinks', sink)
+        if sink == SPEAKER_ALSA_DEVICE:
+            return self._alsa_card_available('aplay', 'duplexaudio')
+        return False
+
+    def _setup_audio_runtime(self):
+        status = {
+            'mode': 'unavailable',
+            'source': '',
+            'sink': '',
+            'hardwareSource': '',
+            'hardwareSink': '',
+            'aecReady': False,
+            'message': '音频设备尚未就绪',
+            'error': '',
+            'heartbeatAt': int(time.time() * 1000),
+        }
+        pulse_available = bool(shutil.which('pactl'))
+        pulse_source = self._find_newmine_pulse_source() if pulse_available else ''
+        pulse_sink = self._default_pulse_sink() if pulse_available else ''
+        alsa_mic_ready = self._alsa_card_available('arecord', 'Newmine')
+        alsa_sink_ready = self._alsa_card_available('aplay', 'duplexaudio')
+
+        hardware_source = pulse_source or (
+            NEWMINE_ALSA_DEVICE if alsa_mic_ready else '')
+        hardware_sink = pulse_sink or (
+            SPEAKER_ALSA_DEVICE if alsa_sink_ready else '')
+        status['hardwareSource'] = hardware_source
+        status['hardwareSink'] = hardware_sink
+        status['source'] = hardware_source
+        status['sink'] = hardware_sink
+
+        if not hardware_sink:
+            status.update({
+                'mode': 'output_error',
+                'message': '扬声器输出设备不可用',
+                'error': 'PulseAudio 默认输出和 duplex-audio 均未检测到',
+            })
+            return status
+        if not hardware_source:
+            status.update({
+                'mode': 'mic_disconnected',
+                'message': 'Newmine 麦克风未连接',
+                'error': '未检测到 Newmine PulseAudio 或 ALSA 采集设备',
+            })
+            return status
+
+        try:
+            if not pulse_source or not pulse_sink or not shutil.which('parec'):
+                status['mode'] = 'strict_wakeup'
+                status['message'] = '回声消除不可用，音乐播放时需使用唤醒词'
+                self._audio_retry_at = time.monotonic() + 30.0
+                return status
+            source_ready = self._pulse_name_exists('sources', AEC_SOURCE_NAME)
+            sink_ready = self._pulse_name_exists('sinks', AEC_SINK_NAME)
+            if not (source_ready and sink_ready):
+                modules = self._pactl('list', 'short', 'modules')
+                if modules.returncode == 0:
+                    for line in modules.stdout.splitlines():
+                        fields = line.split('\t')
+                        if len(fields) >= 3 and fields[1] == 'module-echo-cancel' and (
+                                AEC_SOURCE_NAME in fields[2] or AEC_SINK_NAME in fields[2]):
+                            self._pactl('unload-module', fields[0])
+                loaded = self._pactl(
+                    'load-module', 'module-echo-cancel',
+                    'source_master=' + pulse_source,
+                    'sink_master=' + pulse_sink,
+                    'source_name=' + AEC_SOURCE_NAME,
+                    'sink_name=' + AEC_SINK_NAME,
+                    'aec_method=webrtc')
+                if loaded.returncode != 0:
+                    raise RuntimeError((loaded.stderr or loaded.stdout).strip())
+                time.sleep(0.3)
+            if self._pulse_name_exists('sources', pulse_source):
+                self._pactl('set-source-mute', pulse_source, '0')
+                self._pactl('set-source-volume', pulse_source, '70%')
+            if self._pulse_name_exists('sources', AEC_SOURCE_NAME):
+                self._pactl('set-source-mute', AEC_SOURCE_NAME, '0')
+                self._pactl('set-source-volume', AEC_SOURCE_NAME, '70%')
+            if (self._pulse_name_exists('sources', AEC_SOURCE_NAME) and
+                    self._pulse_name_exists('sinks', AEC_SINK_NAME)):
+                status.update({
+                    'mode': 'aec',
+                    'source': AEC_SOURCE_NAME,
+                    'sink': AEC_SINK_NAME,
+                    'aecReady': True,
+                    'message': 'WebRTC 回声消除已启用',
+                })
+                self._audio_retry_at = 0.0
+            else:
+                raise RuntimeError('echo-cancel source or sink not created')
+        except Exception as exc:
+            status['mode'] = 'strict_wakeup'
+            status['message'] = 'AEC 初始化失败，音乐播放时需使用唤醒词'
+            status['error'] = str(exc)
+            self._audio_retry_at = time.monotonic() + 30.0
+            self.get_logger().warn('Audio AEC unavailable: %s' % exc)
+        return status
+
+    def _publish_audio_status(self):
+        mode = self._audio_status.get('mode')
+        needs_setup = mode in ('unavailable', 'mic_disconnected', 'output_error')
+        hardware_source = str(self._audio_status.get('hardwareSource') or '')
+        hardware_sink = str(self._audio_status.get('hardwareSink') or '')
+        if hardware_source and not self._hardware_source_available(hardware_source):
+            needs_setup = True
+        if hardware_sink and not self._hardware_sink_available(hardware_sink):
+            needs_setup = True
+        if mode == 'strict_wakeup' and time.monotonic() >= self._audio_retry_at:
+            needs_setup = True
+        if mode == 'aec' and not (
+                self._pulse_name_exists('sources', AEC_SOURCE_NAME) and
+                self._pulse_name_exists('sinks', AEC_SINK_NAME)):
+            needs_setup = True
+        if needs_setup:
+            self._audio_status = self._setup_audio_runtime()
+        status = dict(self._audio_status)
+        status['heartbeatAt'] = int(time.time() * 1000)
+        message = String()
+        message.data = json.dumps(status, ensure_ascii=False)
+        self._audio_status_pub.publish(message)
+
+    def _count_established_rosbridge_clients(self):
+        """Count established IPv4/IPv6 TCP connections to rosbridge."""
+        count = 0
+        target_port = self._rosbridge_port
+        for table_path in ('/proc/net/tcp', '/proc/net/tcp6'):
+            try:
+                with open(table_path, 'r', encoding='ascii') as table:
+                    next(table, None)
+                    for line in table:
+                        fields = line.split()
+                        if len(fields) < 4 or fields[3] != '01':
+                            continue
+                        local_address = fields[1]
+                        try:
+                            local_port = int(local_address.rsplit(':', 1)[1], 16)
+                        except (IndexError, ValueError):
+                            continue
+                        if local_port == target_port:
+                            count += 1
+            except OSError:
+                continue
+        return count
+
+    def _handle_client_lifecycle(self, message):
+        try:
+            payload = json.loads(message.data or '{}')
+        except (TypeError, ValueError):
+            return
+        state = str(payload.get('state') or '').strip().lower()
+        session_id = str(payload.get('sessionId') or '')
+        if state == 'background':
+            try:
+                lease_seconds = float(payload.get('leaseSeconds') or 600.0)
+            except (TypeError, ValueError):
+                lease_seconds = 600.0
+            lease_seconds = max(15.0, min(1800.0, lease_seconds))
+            self._client_background_until = (
+                time.monotonic() + lease_seconds)
+            self._client_background_session = session_id
+            self.get_logger().info(
+                'Client entered background; preserving features for %.0fs' %
+                lease_seconds)
+        elif state == 'foreground':
+            self._client_background_until = 0.0
+            self._client_background_session = ''
+            self._client_disconnect_handled = False
+            self._client_last_seen = time.monotonic()
+            self.get_logger().info('Client returned to foreground')
+
+    def _monitor_rosbridge_clients(self):
+        now = time.monotonic()
+        clients = self._count_established_rosbridge_clients()
+        if clients > 0:
+            if not self._client_monitor_armed:
+                self.get_logger().info(
+                    'Rosbridge client monitor armed (%d connected)' % clients)
+            self._client_monitor_armed = True
+            self._client_last_seen = now
+            self._client_disconnect_handled = False
+            return
+
+        if not self._client_monitor_armed or self._client_disconnect_handled:
+            return
+        if now < self._client_background_until:
+            return
+        if now - self._client_last_seen < self._client_disconnect_grace:
+            return
+
+        self._client_disconnect_handled = True
+        self.get_logger().warn(
+            'All rosbridge clients disconnected for %.1fs; stopping all features' %
+            self._client_disconnect_grace)
+        result = self._manager.terminate('all')
+        self.get_logger().info('Disconnect stop-all: ' + result['message'])
 
     def _create_start_stop_services(self):
         """为每个节点创建 /start_xxx 和 /stop_xxx"""
@@ -648,7 +1160,15 @@ class R3PlusManagerNode(Node):
 
     # ---- start/stop ----
     def _handle_start(self, request, response, name):
+        if name in ('voice', 'navigation'):
+            guide_result = self._manager.launch('guide')
+            if not guide_result['success']:
+                response.success = False
+                response.message = 'Guide runtime failed: ' + guide_result['message']
+                return response
         result = self._manager.launch(name)
+        if name == 'voice':
+            self._publish_cached_voice_configs()
         response.success = result['success']
         response.message = result['message']
         self.get_logger().info('Start ' + name + ': ' + result["message"])
@@ -664,6 +1184,13 @@ class R3PlusManagerNode(Node):
     # ---- 旧版兼容 ----
     def _handle_launch(self, request, response):
         name = request.name if hasattr(request, 'name') else ''
+        base_name = name.split(':', 1)[0]
+        if base_name in ('voice', 'navigation'):
+            guide_result = self._manager.launch('guide')
+            if not guide_result['success']:
+                response.success = False
+                response.message = 'Guide runtime failed: ' + guide_result['message']
+                return response
         result = self._manager.launch(name)
         response.success = result['success']
         response.message = result['message']
@@ -674,6 +1201,32 @@ class R3PlusManagerNode(Node):
         result = self._manager.terminate(name)
         response.success = result['success']
         response.message = result['message']
+        return response
+
+    def _handle_stop_all(self, request, response):
+        result = self._manager.terminate('all')
+        response.success = result['success']
+        response.message = result['message']
+        return response
+
+    def _handle_ensure_base(self, request, response):
+        if process_cmdline_contains('r3plus_driver'):
+            response.success = True
+            response.message = 'base driver already running'
+            return response
+
+        status = self._manager.status()
+        for mode_name in ('slam', 'navigation'):
+            if status.get(mode_name, {}).get('running'):
+                response.success = False
+                response.message = (
+                    mode_name + ' is active but its base driver is not ready')
+                return response
+
+        result = self._manager.launch('base')
+        response.success = result['success']
+        response.message = result['message']
+        self.get_logger().info('Ensure base: ' + result['message'])
         return response
 
     def _handle_launch_trigger(self, request, response):

@@ -1,0 +1,318 @@
+<!-- pages/feature/feature.wxml -->
+<view class="container feature-page">
+  <view style="height: {{navHeight || 88}}px;"></view>
+
+  <view class="page-header" style="padding-right: {{menuBtnRight + 8}}px;">
+    <view>
+      <text class="page-title">功能中心</text>
+      <text class="page-subtitle">语音、导览与智能功能</text>
+    </view>
+    <view class="connection-state {{connected ? 'online' : 'offline'}}">
+      <view class="connection-dot"></view>
+      <text>{{connected ? '已连接' : '未连接'}}</text>
+    </view>
+  </view>
+
+  <view class="section-block overview-section">
+    <view class="section-heading">
+      <text class="section-title">运行概览</text>
+    </view>
+
+    <view class="runtime-row voice-runtime">
+      <view class="runtime-icon">语</view>
+      <view class="runtime-copy">
+        <view class="runtime-title-row">
+          <text class="runtime-title">语音交互</text>
+          <text class="runtime-state {{voiceActive ? (voiceState === 'wakeup' ? 'waiting' : 'active') : ''}}">
+            {{voiceLoading ? '处理中' : !voiceActive ? '未启动' : voiceState === 'wakeup' ? '待唤醒' : '对话中'}}
+          </text>
+        </view>
+        <text class="runtime-meta">{{onlineMode ? '在线对话' : '离线命令'}} · {{onlineTTS ? '在线语音' : '离线语音'}}</text>
+      </view>
+      <switch checked="{{voiceDesiredEnabled}}" disabled="{{!connected}}" bindchange="onToggleVoice" color="#16856b" />
+    </view>
+
+    <scroll-view class="chat-area" scroll-y="true" scroll-into-view="chat-end" wx:if="{{voiceActive}}">
+      <view class="chat-empty" wx:if="{{chatRecords.length === 0}}">
+        {{voiceState === 'wakeup' ? '等待唤醒词' : '等待语音输入'}}
+      </view>
+      <view class="chat-item {{item.type}}" wx:for="{{chatRecords}}" wx:key="index">
+        <view class="chat-bubble">
+          <text>{{item.text}}</text>
+          <view class="chat-sources" wx:if="{{item.sources.length}}">
+            <view class="chat-source" wx:for="{{item.sources}}" wx:for-item="source" wx:key="url">
+              <text>来源：{{source.title}}</text><text class="chat-source-url">{{source.url}}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+      <view id="chat-end"></view>
+    </scroll-view>
+
+    <view class="runtime-divider"></view>
+
+    <view class="runtime-row guide-runtime">
+      <view class="runtime-icon guide-icon">导</view>
+      <view class="runtime-copy">
+        <view class="runtime-title-row">
+          <text class="runtime-title">展厅导览</text>
+          <text class="runtime-state {{guideStatus.state === 'waiting_next' || guideStatus.state === 'paused' ? 'waiting' : guideVisible ? 'active' : ''}}">{{guideStatus.label}}</text>
+        </view>
+        <text class="runtime-meta" wx:if="{{guideVisible}}">{{guideStatus.waypointName || '导览任务'}} · {{guideStatus.displayIndex}} / {{guideStatus.total}}</text>
+        <text class="runtime-meta" wx:else>当前没有运行中的导览</text>
+      </view>
+    </view>
+    <view class="guide-actions" wx:if="{{guideVisible}}">
+      <view class="compact-button" bindtap="onGuidePause" wx:if="{{guideStatus.state === 'starting' || guideStatus.state === 'navigating' || guideStatus.state === 'explaining'}}">暂停</view>
+      <view class="compact-button primary" bindtap="onGuideResume" wx:if="{{guideStatus.state === 'paused'}}">继续</view>
+      <view class="compact-button primary" bindtap="onGuideRetry" wx:if="{{guideStatus.state === 'failed'}}">重试</view>
+      <view class="compact-button primary" bindtap="onGuideNext" wx:if="{{guideStatus.state === 'waiting_next'}}">下一站</view>
+      <view class="compact-button danger" bindtap="onGuideStop">停止</view>
+    </view>
+
+    <view class="runtime-divider"></view>
+
+    <view class="runtime-row music-runtime">
+      <view class="runtime-icon music-icon">乐</view>
+      <view class="runtime-copy">
+        <view class="runtime-title-row">
+          <text class="runtime-title">音乐播放</text>
+          <text class="runtime-state {{musicStatus.state === 'playing' ? 'active' : musicStatus.state === 'paused_focus' ? 'waiting' : ''}}">{{musicStateLabel}}</text>
+        </view>
+        <text class="runtime-meta">{{musicStatus.name || (musicTracks.length ? musicTracks.length + ' 首音乐' : '曲库为空')}}</text>
+      </view>
+      <view class="runtime-music-control" bindtap="onMusicPlayPause" wx:if="{{musicStatus.trackId}}">{{musicStatus.state === 'playing' ? 'Ⅱ' : '▶'}}</view>
+    </view>
+  </view>
+
+  <view class="quick-section">
+    <view class="section-heading"><text class="section-title">快捷功能</text></view>
+    <view class="quick-grid">
+      <view class="quick-card {{item.active ? 'active' : ''}} {{item.dev ? 'disabled' : ''}}" wx:for="{{quickFeatures}}" wx:key="key" data-key="{{item.key}}" bindtap="onToggleQuickFeature">
+        <view class="quick-card-top">
+          <text class="quick-icon">{{item.icon}}</text>
+          <view class="quick-indicator {{item.active ? 'on' : ''}}"></view>
+        </view>
+        <text class="quick-name">{{item.name}}</text>
+        <text class="quick-status">{{item.dev ? '开发中' : item.active ? '运行中' : '未启动'}}</text>
+      </view>
+      <view class="quick-card" bindtap="onShowGestureGuide">
+        <view class="quick-card-top"><text class="quick-icon">说明</text></view>
+        <text class="quick-name">手势说明</text>
+        <text class="quick-status">查看动作列表</text>
+      </view>
+    </view>
+    <view class="feature-tip" wx:if="{{activeTip}}">
+      <text class="tip-text">{{activeTip}}</text>
+      <text class="tip-close" bindtap="onHideTip">关闭</text>
+    </view>
+  </view>
+
+  <view class="section-block settings-section">
+    <view class="settings-header">
+      <text class="section-title">功能设置</text>
+      <text class="settings-auto-save">自动保存</text>
+    </view>
+    <scroll-view class="settings-tabs" scroll-x="true" enable-flex="true">
+      <view class="settings-tab {{settingsTab === 'guide' ? 'active' : ''}}" data-tab="guide" bindtap="onSwitchSettingsTab">导览</view>
+      <view class="settings-tab {{settingsTab === 'music' ? 'active' : ''}}" data-tab="music" bindtap="onSwitchSettingsTab">音乐</view>
+      <view class="settings-tab {{settingsTab === 'voice' ? 'active' : ''}}" data-tab="voice" bindtap="onSwitchSettingsTab">语音</view>
+      <view class="settings-tab {{settingsTab === 'dialogue' ? 'active' : ''}}" data-tab="dialogue" bindtap="onSwitchSettingsTab">固定对话</view>
+      <view class="settings-tab {{settingsTab === 'advanced' ? 'active' : ''}}" data-tab="advanced" bindtap="onSwitchSettingsTab">高级</view>
+    </scroll-view>
+
+    <block wx:if="{{settingsTab === 'guide'}}">
+      <view class="setting-group">
+        <text class="setting-label">配置地图</text>
+        <picker mode="selector" range="{{mapOptions}}" range-key="name" value="{{selectedGuideMapIndex}}" bindchange="onGuideMapChange" disabled="{{mapOptions.length === 0}}">
+          <view class="map-selector">
+            <text>{{selectedGuideMapLabel}}</text><text class="selector-arrow">›</text>
+          </view>
+        </picker>
+      </view>
+      <view class="guide-stats">
+        <view class="guide-stat"><text class="guide-stat-value">{{guideStats.routes}}</text><text class="guide-stat-label">路线</text></view>
+        <view class="guide-stat"><text class="guide-stat-value">{{guideStats.points}}</text><text class="guide-stat-label">点位</text></view>
+        <view class="guide-stat"><text class="guide-stat-value">{{guideStats.explained}}</text><text class="guide-stat-label">含讲解</text></view>
+      </view>
+      <view class="setting-group">
+        <text class="setting-label">一键导览默认路线</text>
+        <picker mode="selector" range="{{defaultRouteOptions}}" range-key="name" value="{{selectedDefaultRouteIndex}}" bindchange="onGuideDefaultRouteChange" disabled="{{!canSelectDefaultRoute}}">
+          <view class="map-selector">
+            <text>{{selectedDefaultRouteLabel}}</text><text class="selector-arrow">›</text>
+          </view>
+        </picker>
+        <text class="setting-hint">说“开始导览”时使用这条路线</text>
+      </view>
+      <view class="setting-row">
+        <view><text class="setting-label row-label">到达自动讲解</text><text class="setting-hint">仅有讲解内容的点位会播报</text></view>
+        <switch checked="{{guideConfig.narrationEnabled}}" disabled="{{!selectedGuideMapName}}" bindchange="onGuideNarrationChange" color="#16856b" />
+      </view>
+      <view class="setting-group {{!selectedGuideMapName ? 'setting-disabled' : ''}}">
+        <text class="setting-label">站点推进方式</text>
+        <view class="advance-mode-control">
+          <view class="advance-mode-option {{guideConfig.advanceMode === item.value ? 'active' : ''}}" wx:for="{{advanceModeOptions}}" wx:key="value" data-mode="{{item.value}}" bindtap="onGuideAdvanceModeSelect">{{item.label}}</view>
+        </view>
+        <text class="setting-hint" wx:if="{{guideConfig.advanceMode === 'voice_confirm'}}">讲解后询问是否前往下一站</text>
+        <text class="setting-hint" wx:elif="{{guideConfig.advanceMode === 'manual'}}">等待页面按钮或“下一站”语音命令</text>
+        <text class="setting-hint" wx:else>讲解完成后按设定间隔自动前往</text>
+      </view>
+      <view class="setting-group {{guideConfig.advanceMode === 'auto' ? '' : 'setting-disabled'}}">
+        <view class="setting-row compact"><text class="setting-label row-label">站点间隔</text><text class="setting-value">{{guideConfig.advanceDelay}} 秒</text></view>
+        <slider min="0" max="10" step="1" value="{{guideConfig.advanceDelay}}" disabled="{{!selectedGuideMapName || guideConfig.advanceMode !== 'auto'}}" bindchange="onGuideDelayChange" activeColor="#16856b" backgroundColor="#dfe5e2" block-size="22" />
+      </view>
+      <view class="full-command" bindtap="onManageRoutes">管理 {{selectedGuideMapLabel}} 的路线</view>
+    </block>
+
+    <block wx:if="{{settingsTab === 'music'}}">
+      <view class="music-toolbar">
+        <view>
+          <text class="setting-label row-label">本地曲库</text>
+          <text class="setting-hint">{{musicStorageText}}</text>
+        </view>
+        <view class="music-toolbar-actions">
+          <view class="compact-button danger" bindtap="onMusicStop">停止播放</view>
+          <view class="compact-button primary" bindtap="onMusicUpload">{{musicUploading ? musicUploadCurrent + '/' + musicUploadTotal : musicServiceLoading ? '启动中' : '批量上传'}}</view>
+        </view>
+      </view>
+      <view class="music-progress" wx:if="{{musicUploading}}"><view class="music-progress-value" style="width: {{musicUploadProgress}}%;"></view></view>
+      <text class="setting-hint music-upload-summary" wx:if="{{musicUploading}}">总进度 {{musicUploadProgress}}%，成功 {{musicUploadSucceeded}} 首，失败 {{musicUploadFailed}} 首</text>
+
+      <view class="music-now" wx:if="{{musicStatus.trackId}}">
+        <text class="music-now-name">{{musicStatus.name}}</text>
+        <text class="music-now-time">{{musicStatus.positionText}} / {{musicStatus.durationText}}</text>
+        <view class="music-controls">
+          <view class="music-icon-button" bindtap="onMusicPrevious">◀</view>
+          <view class="music-icon-button primary" bindtap="onMusicPlayPause">{{musicStatus.state === 'playing' ? 'Ⅱ' : '▶'}}</view>
+          <view class="music-icon-button" bindtap="onMusicNext">▶</view>
+          <view class="music-icon-button danger" bindtap="onMusicStop">■</view>
+        </view>
+      </view>
+
+      <view class="setting-group">
+        <view class="setting-row compact"><text class="setting-label row-label">音乐音量</text><text class="setting-value">{{musicStatus.volume}}%</text></view>
+        <slider min="0" max="100" step="5" value="{{musicStatus.volume}}" bindchanging="onMusicVolumeChanging" bindchange="onMusicVolumeChange" activeColor="#16856b" backgroundColor="#dfe5e2" block-size="22" />
+      </view>
+      <view class="setting-group">
+        <text class="setting-label">播放模式</text>
+        <view class="advance-mode-control">
+          <view class="advance-mode-option {{musicStatus.mode === item.value ? 'active' : ''}}" wx:for="{{musicModes}}" wx:key="value" data-mode="{{item.value}}" bindtap="onMusicModeSelect">{{item.label}}</view>
+        </view>
+      </view>
+
+      <view class="music-list">
+        <view class="music-item {{musicStatus.trackId === item.id ? 'active' : ''}}" wx:for="{{musicTracks}}" wx:key="id">
+          <view class="music-play-button" data-id="{{item.id}}" bindtap="onMusicPlayTrack">{{musicStatus.trackId === item.id && musicStatus.state === 'playing' ? 'Ⅱ' : '▶'}}</view>
+          <view class="music-item-copy">
+            <text class="music-item-name">{{item.name}}</text>
+            <text class="music-item-meta">{{item.durationText}} · {{item.sizeText}} · {{item.format}}</text>
+          </view>
+          <view class="music-text-action" data-id="{{item.id}}" bindtap="onShowMusicRename">改名</view>
+          <view class="music-text-action danger" data-id="{{item.id}}" data-name="{{item.name}}" bindtap="onDeleteMusic">删除</view>
+        </view>
+        <view class="dialogue-empty" wx:if="{{!musicServiceLoading && musicTracks.length === 0}}">还没有音乐，点击上传添加 MP3 或 WAV</view>
+        <view class="dialogue-empty" wx:if="{{musicServiceLoading}}">正在启动音乐服务</view>
+      </view>
+    </block>
+
+    <block wx:if="{{settingsTab === 'voice'}}">
+      <view class="setting-row">
+        <view><text class="setting-label row-label">唤醒词</text><text class="setting-hint">关闭后可直接对话</text></view>
+        <switch checked="{{voiceConfig.wakeupEnabled}}" bindchange="onWakeupToggle" color="#16856b" />
+      </view>
+      <input class="setting-input" placeholder="自定义唤醒词" value="{{voiceConfig.wakeupWord}}" bindinput="onWakeupWordInput" bindconfirm="onWakeupWordConfirm" wx:if="{{voiceConfig.wakeupEnabled}}" />
+      <view class="setting-group">
+        <text class="setting-label">交互语言</text>
+        <view class="setting-options">
+          <view class="option-button {{voiceConfig.language === item ? 'active' : ''}}" wx:for="{{languageOptions}}" wx:key="*this" data-index="{{index}}" bindtap="onSelectLanguage">{{languageLabels[item]}}</view>
+        </view>
+      </view>
+      <view class="setting-group">
+        <text class="setting-label">人格风格</text>
+        <view class="setting-options">
+          <view class="option-button {{voiceConfig.personality === item ? 'active' : ''}}" wx:for="{{personalityOptions}}" wx:key="*this" data-index="{{index}}" bindtap="onSelectPersonality">{{personalityLabels[item]}}</view>
+        </view>
+      </view>
+      <view class="setting-group">
+        <text class="setting-label">语音音色</text>
+        <view class="voice-grid">
+          <view class="option-button {{ttsConfig.speaker === item ? 'active' : ''}}" wx:for="{{voiceNames}}" wx:key="*this" data-index="{{index}}" bindtap="onSelectVoice">{{item}}</view>
+        </view>
+      </view>
+      <view class="setting-group">
+        <view class="setting-row compact"><text class="setting-label row-label">语速</text><text class="setting-value">{{ttsConfig.speed > 0 ? '+' : ''}}{{ttsConfig.speed}}</text></view>
+        <slider min="-50" max="100" step="5" value="{{ttsConfig.speed}}" bindchange="onTtsSpeedChange" activeColor="#16856b" backgroundColor="#dfe5e2" block-size="22" />
+      </view>
+      <view class="setting-group">
+        <view class="setting-row compact"><text class="setting-label row-label">音量</text><text class="setting-value">{{ttsConfig.volume > 0 ? '+' : ''}}{{ttsConfig.volume}}</text></view>
+        <slider min="-50" max="100" step="5" value="{{ttsConfig.volume}}" bindchange="onTtsVolumeChange" activeColor="#16856b" backgroundColor="#dfe5e2" block-size="22" />
+      </view>
+    </block>
+
+    <block wx:if="{{settingsTab === 'dialogue'}}">
+      <view class="setting-row compact">
+        <text class="setting-label row-label">自定义问答</text>
+        <view class="text-command" bindtap="onImportPresets">导入预设</view>
+      </view>
+      <view class="dialogue-list">
+        <view class="dialogue-item" wx:for="{{fixedDialogues}}" wx:key="id">
+          <view class="dialogue-content"><text class="dialogue-trigger">{{item.trigger}}</text><text class="dialogue-response">{{item.response}}</text></view>
+          <view class="dialogue-del" data-id="{{item.id}}" bindtap="onDeleteDialogue">删除</view>
+        </view>
+        <view class="dialogue-empty" wx:if="{{fixedDialogues.length === 0}}">暂无固定对话</view>
+      </view>
+      <input class="setting-input" placeholder="触发词" value="{{newTrigger}}" bindinput="onNewTriggerInput" />
+      <input class="setting-input" placeholder="回复内容" value="{{newResponse}}" bindinput="onNewResponseInput" />
+      <view class="dialogue-add-row">
+        <picker mode="selector" range="{{actionOptions}}" value="{{0}}" bindchange="onNewActionSelect"><view class="action-picker">动作：{{actionLabels[newAction] || '无动作'}}</view></picker>
+        <view class="compact-button primary" bindtap="onAddDialogue">添加</view>
+      </view>
+    </block>
+
+    <block wx:if="{{settingsTab === 'advanced'}}">
+      <view class="setting-group">
+        <text class="setting-label">LLM API Key <text class="key-state {{onlineMode ? 'ok' : ''}}">{{onlineMode ? '已配置' : '未配置'}}</text></text>
+        <input class="setting-input" type="text" password="{{false}}" placeholder="ark-xxxxxxxx" value="{{voiceConfig.llmApiKey}}" bindinput="onLlmApiKeyInput" bindconfirm="onLlmApiKeyConfirm" />
+        <text class="setting-hint">用于在线智能对话，留空时使用离线命令。</text>
+      </view>
+      <view class="setting-group">
+        <text class="setting-label">模型 ID</text>
+        <input class="setting-input" type="text" placeholder="doubao-seed-evolving" value="{{voiceConfig.llmModel}}" bindinput="onLlmModelInput" bindconfirm="onLlmModelConfirm" />
+        <text class="setting-hint">可填写支持 Responses API 的模型 ID 或推理接入点 ID。</text>
+      </view>
+      <view class="setting-group setting-toggle-row">
+        <view><text class="setting-label">联网搜索</text><text class="setting-hint">实时天气、新闻和价格由模型按需搜索。</text></view>
+        <switch checked="{{voiceConfig.webSearchEnabled}}" bindchange="onWebSearchChange" color="#159a62" />
+      </view>
+      <view class="llm-test-row">
+        <view class="llm-status {{llmStatus.state}}"><text>{{llmStatus.message || '未测试'}}</text></view>
+        <view class="compact-button primary {{llmTesting ? 'disabled' : ''}}" bindtap="onTestLlmSearch">{{llmTesting ? '测试中' : '测试联网'}}</view>
+      </view>
+      <view class="setting-group">
+        <text class="setting-label">TTS API Key <text class="key-state {{onlineTTS ? 'ok' : ''}}">{{onlineTTS ? '已配置' : '未配置'}}</text></text>
+        <input class="setting-input" type="text" password="{{false}}" placeholder="语音合成 Access Token" value="{{ttsConfig.ttsApiKey}}" bindinput="onTtsApiKeyInput" bindconfirm="onTtsApiKeyConfirm" />
+        <text class="setting-hint">用于在线语音合成，留空时使用离线语音。</text>
+      </view>
+    </block>
+  </view>
+
+  <view class="modal-mask" wx:if="{{showMusicRename}}">
+    <view class="modal-content" catchtap="onModalContentTap">
+      <view class="modal-header"><text class="modal-title">修改曲目名称</text><text class="modal-close" bindtap="onHideMusicRename">关闭</text></view>
+      <input class="setting-input" maxlength="80" value="{{renameMusicName}}" bindinput="onMusicRenameInput" />
+      <view class="dialogue-add-row">
+        <view class="compact-button" bindtap="onHideMusicRename">取消</view>
+        <view class="compact-button primary" bindtap="onSaveMusicRename">保存</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="modal-mask" wx:if="{{showGestureGuide}}" bindtap="onHideGestureGuide">
+    <view class="modal-content" catchtap="onModalContentTap">
+      <view class="modal-header"><text class="modal-title">手势控制说明</text><text class="modal-close" bindtap="onHideGestureGuide">关闭</text></view>
+      <view class="modal-body">
+        <view class="gesture-row" wx:for="{{gestureGuide}}" wx:key="name"><text class="gesture-emoji">{{item.gesture}}</text><text class="gesture-name">{{item.name}}</text><text class="gesture-action">{{item.action}}</text></view>
+      </view>
+    </view>
+  </view>
+</view>

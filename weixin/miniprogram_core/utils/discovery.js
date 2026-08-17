@@ -9,7 +9,7 @@
  * 小车端 r3plus_manager 在 9091 端口：
  *   - 监听探测包并回复设备信息
  *   - 每 2 秒主动广播设备信息
- *   - 广播/回复格式: { "name":"ubuntu", "model":"R3 PLUS", "ip":"192.168.3.183", "rosbridge_port":9090, "battery":71 }
+ *   - 广播/回复格式: { "name":"ubuntu", "model":"展厅导览机器人", "ip":"192.168.3.183", "rosbridge_port":9090, "battery":71 }
  */
 
 var ROBOT_PORT = 9091;        // 小车监听端口

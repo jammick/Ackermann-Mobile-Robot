@@ -50,3 +50,18 @@ Desktop.ini
 # Environment
 .env
 .env.local
+
+# Local robot and WeChat credentials
+weixin/ant/project.private.config.json
+*.key
+*.pem
+credentials*.json
+
+# Runtime data and locally downloaded model packages
+maps/
+media/
+assets/models/
+*.onnx
+*.ncnn.bin
+*.ncnn.param
+*.tar.bz2
