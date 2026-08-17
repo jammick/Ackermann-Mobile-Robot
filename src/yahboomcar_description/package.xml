@@ -3,7 +3,7 @@
 <package format="3">
   <name>yahboomcar_description</name>
   <version>1.0.0</version>
-  <description>URDF description for R3 PLUS Ackermann robot</description>
+  <description>URDF description for Ackermann robot</description>
   <maintainer email="sunrise@todo.todo">sunrise</maintainer>
   <license>Apache-2.0</license>
 

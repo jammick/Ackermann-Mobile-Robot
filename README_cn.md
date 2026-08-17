@@ -1,8 +1,8 @@
-# R3 PLUS 阿克曼智能小车
+# Ackermann 阿克曼智能小车
 
 [English](README.md)
 
-这是面向展厅导览的 ROS 2 Humble 智能机器人项目，运行于 Yahboom R3 PLUS 阿克曼底盘和地平线 RDK X5，集成建图、导航、定点讲解、语音交互、音乐、视觉交互与微信小程序控制。
+这是面向展厅导览的 ROS 2 Humble 智能机器人项目，运行于 Yahboom Ackermann 阿克曼底盘和地平线 RDK X5，集成建图、导航、定点讲解、语音交互、音乐、视觉交互与微信小程序控制。
 
 ## 功能总览
 
@@ -24,7 +24,7 @@
 | 设备 | 用途 |
 |---|---|
 | 地平线 RDK X5 | Ubuntu 22.04 aarch64、ROS 2 Humble、BPU/TROS |
-| R3 PLUS 底盘 | 约 `281.1 x 203.9 mm`，轴距 `143.3 mm`，最小转弯半径约 `0.35 m` |
+| Ackermann 底盘 | 约 `281.1 x 203.9 mm`，轴距 `143.3 mm`，最小转弯半径约 `0.35 m` |
 | STM32 MCU | 通过 `/dev/guide_mcu` 控制电机、转向、编码器、IMU 与电池 |
 | YDLidar X3 Pro | SLAM、AMCL、导航与脱困主安全传感器 |
 | Orbbec Astra Pro | RGB-D 相机，用于跟随、手势、人员监测与 OCR |

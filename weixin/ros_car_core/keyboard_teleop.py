@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-R3 PLUS Keyboard Teleop -- Ackermann Mode
+Ackermann Keyboard Teleop -- Ackermann Mode
 
 Controls:
   w/s      - forward / backward
@@ -71,7 +71,7 @@ class KeyboardTeleop(Node):
         self._current_steer = 0.0       # ramped output
         self._key_frames = {}           # consecutive frames per key
 
-        self.get_logger().info('R3PLUS Teleop started')
+        self.get_logger().info('Ackermann Teleop started')
         self.get_logger().info('  w/s=fwd/back  q/e=fwd+turn  r/f=speed  Esc=quit')
 
     def get_key(self):

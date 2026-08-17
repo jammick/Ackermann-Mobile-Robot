@@ -2,8 +2,8 @@
 <package format="3">
   <name>r3plus_bringup</name>
   <version>1.0.0</version>
-  <description>R3 PLUS Ackermann chassis driver: serial comm, odometry, IMU</description>
-  <maintainer email="user@example.com">R3Plus</maintainer>
+  <description>Ackermann chassis driver: serial comm, odometry, IMU</description>
+  <maintainer email="user@example.com">Ackermann</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>

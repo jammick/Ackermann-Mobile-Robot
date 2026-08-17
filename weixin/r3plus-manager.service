@@ -1,5 +1,5 @@
 [Unit]
-Description=R3 PLUS Node Manager
+Description=Ackermann Node Manager
 After=network.target
 
 [Service]

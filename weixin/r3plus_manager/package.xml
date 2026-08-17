@@ -3,8 +3,8 @@
 <package format="3">
   <name>r3plus_manager</name>
   <version>0.1.0</version>
-  <description>R3 PLUS Node Manager - Remote launch/terminate ROS2 nodes via rosbridge</description>
-  <maintainer email="dev@r3plus.com">R3 PLUS</maintainer>
+  <description>Ackermann Node Manager - Remote launch/terminate ROS2 nodes via rosbridge</description>
+  <maintainer email="dev@r3plus.com">Ackermann</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>

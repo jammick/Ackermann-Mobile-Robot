@@ -1,4 +1,4 @@
-# R3 PLUS Ackermann driver configuration
+# Ackermann driver configuration
 # Based on MCU firmware constants (app_ackerman.h):
 #   AKM_LENGTH = 143.3mm, AKM_WIDTH = 139.6mm
 #   AKM_ANGLE_INIT = 130, AKM_ANGLE_LIMIT = 30

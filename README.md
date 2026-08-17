@@ -1,8 +1,8 @@
-# R3 PLUS Ackermann Mobile Robot
+# Ackermann Mobile Robot
 
 [中文说明](README_cn.md)
 
-An exhibition-oriented ROS 2 Humble robot for the Yahboom R3 PLUS Ackermann chassis and Horizon RDK X5. It provides mapping, autonomous navigation, guided tours, local speech interaction, music, vision interaction and a WeChat mini-program control surface.
+An exhibition-oriented ROS 2 Humble robot for the Yahboom Ackermann chassis and Horizon RDK X5. It provides mapping, autonomous navigation, guided tours, local speech interaction, music, vision interaction and a WeChat mini-program control surface.
 
 ## Features
 
@@ -24,7 +24,7 @@ An exhibition-oriented ROS 2 Humble robot for the Yahboom R3 PLUS Ackermann chas
 | Device | Role |
 |---|---|
 | Horizon RDK X5 | Ubuntu 22.04 aarch64, ROS 2 Humble and Horizon BPU/TROS runtime |
-| Yahboom R3 PLUS | 281.1 x 203.9 mm Ackermann chassis; 143.3 mm wheelbase; minimum turn radius about 0.35 m |
+| Yahboom Ackermann | 281.1 x 203.9 mm Ackermann chassis; 143.3 mm wheelbase; minimum turn radius about 0.35 m |
 | STM32 MCU | Motors, steering, encoders, IMU and battery via `/dev/guide_mcu` |
 | YDLidar X3 Pro | SLAM, AMCL, navigation and recovery |
 | Orbbec Astra Pro | RGB-D input for follow, gesture, human monitoring and OCR |

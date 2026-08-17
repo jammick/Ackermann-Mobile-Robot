@@ -13,9 +13,9 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='R3 PLUS',
+    maintainer='Ackermann',
     maintainer_email='dev@r3plus.com',
-    description='R3 PLUS Node Manager',
+    description='Ackermann Node Manager',
     license='MIT',
     tests_require=['pytest'],
     entry_points={

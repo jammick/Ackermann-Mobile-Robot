@@ -1,4 +1,4 @@
-# EKF configuration for R3 PLUS Ackermann robot
+# EKF configuration for Ackermann robot
 # Fuses: wheel odometry (Vx only) + IMU (yaw + angular velocity)
 #
 # Data flow:

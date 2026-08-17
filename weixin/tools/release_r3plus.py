@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlled R3 PLUS release and rollback utility.
+"""Controlled Ackermann release and rollback utility.
 
 Set R3PLUS_SSH_PASSWORD before using this on a trusted development machine.
 The tool only updates the documented source-of-truth files, creates a remote

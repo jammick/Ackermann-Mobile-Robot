@@ -1,4 +1,4 @@
-# R3 PLUS 自定义 ROS2 接口定义
+# Ackermann 自定义 ROS2 接口定义
 
 ## 服务
 

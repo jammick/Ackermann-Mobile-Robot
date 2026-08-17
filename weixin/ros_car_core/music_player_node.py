@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local music library, HTTP upload service and audio playback for R3 PLUS."""
+"""Local music library, HTTP upload service and audio playback for Ackermann."""
 
 import cgi
 import json
@@ -664,7 +664,7 @@ class MusicPlayerNode(Node):
         node = self
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "R3PlusMusic/1.0"
+            server_version = "AckermannMusic/1.0"
 
             def log_message(self, fmt, *args):
                 node.get_logger().info("music-http " + (fmt % args))

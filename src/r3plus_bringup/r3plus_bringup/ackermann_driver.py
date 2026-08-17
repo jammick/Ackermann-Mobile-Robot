@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-R3 PLUS Ackermann Driver Node
+Ackermann Driver Node
 
 Based on MCU firmware analysis (app_ackerman.c):
   Ackerman_Ctrl(V_x, V_y, V_z, adjust)
@@ -164,7 +164,7 @@ class R3PlusDriver(Node):
         rate = self.get_parameter('loop_rate').value
         self.timer = self.create_timer(1.0 / rate, self.loop, callback_group=cb_group)
 
-        self.get_logger().info('R3Plus driver started (Ackermann mode, IMU-fused odometry)')
+        self.get_logger().info('Ackermann driver started (Ackermann mode, IMU-fused odometry)')
 
     # ==================== cmd_vel callback ====================
     def cmd_cb(self, msg: Twist):

@@ -2,8 +2,8 @@
 <package format="3">
   <name>yahboomcar_ctrl</name>
   <version>1.0.0</version>
-  <description>R3 PLUS navigation, guide, voice, vision, follow and motion-control nodes</description>
-  <maintainer email="user@example.com">R3Plus</maintainer>
+  <description>Ackermann navigation, guide, voice, vision, follow and motion-control nodes</description>
+  <maintainer email="user@example.com">Ackermann</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>

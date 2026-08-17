@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Laser-only, single-target person following for the R3 PLUS.
+"""Laser-only, single-target person following for the Ackermann.
 
 The Astra camera on this chassis is intentionally aimed low for exhibition
 recognition.  A camera/ReID follower therefore cannot reliably see a visitor.

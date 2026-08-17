@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-R3 PLUS 节点管理器
+Ackermann 节点管理器
 
 ROS2 守护节点，提供远程启停 ROS2 节点的服务。
 小程序通过 rosbridge 调用 /start_xxx /stop_xxx 服务。
@@ -931,7 +931,7 @@ class UdpDiscovery:
 
 
 class R3PlusManagerNode(Node):
-    """R3 PLUS 节点管理器 ROS2 节点"""
+    """Ackermann 节点管理器 ROS2 节点"""
 
     def __init__(self):
         super().__init__('r3plus_manager')
@@ -1045,7 +1045,7 @@ class R3PlusManagerNode(Node):
         self._discovery.start()
         self.get_logger().info('UDP discovery on port ' + str(UDP_PORT) + ' (broadcast + probe reply)')
 
-        self.get_logger().info('R3 PLUS Manager started')
+        self.get_logger().info('Ackermann Manager started')
         self.get_logger().info('Available nodes: ' + str(list(LAUNCH_CONFIG.keys())))
 
     def _on_guide_heartbeat(self, message):

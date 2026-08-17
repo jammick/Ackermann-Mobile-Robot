@@ -931,7 +931,7 @@ function saveOcrExhibitCatalog(items) {
 function getVoiceConfig() {
   var stored = get(STORAGE_KEYS.VOICE_CONFIG, {});
   var normalized = Object.assign({}, DEFAULT_VOICE_CONFIG, stored || {});
-  // R3 PLUS previously overwrote the user's model with an account-dependent
+  // Ackermann previously overwrote the user's model with an account-dependent
   // example model. Revert that migration once, then preserve every user value.
   if ((!stored || Number(stored.llmModelMigrationVersion) !== 1) &&
       normalized.llmModel === 'doubao-seed-2-0-lite-260215') {

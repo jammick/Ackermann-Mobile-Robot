@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Queued, streaming Doubao TTS player for R3 PLUS."""
+"""Queued, streaming Doubao TTS player for Ackermann."""
 
 import asyncio
 import json

@@ -3,8 +3,8 @@
 <package format="3">
   <name>r3plus_interfaces</name>
   <version>0.1.0</version>
-  <description>R3 PLUS custom ROS2 interfaces</description>
-  <maintainer email="dev@r3plus.com">R3 PLUS</maintainer>
+  <description>Ackermann custom ROS2 interfaces</description>
+  <maintainer email="dev@r3plus.com">Ackermann</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

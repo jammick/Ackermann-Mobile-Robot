@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only deployment smoke test for the R3 PLUS runtime.
+"""Read-only deployment smoke test for the Ackermann runtime.
 
 Run on the robot after a build. It never launches, stops or moves the robot.
 """

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-writer velocity arbiter for the R3 PLUS base.
+"""Single-writer velocity arbiter for the Ackermann base.
 
 Every producer publishes to a source topic.  Only this node publishes the
 final /cmd_vel command consumed by the motor driver, so a delayed automatic

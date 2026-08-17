@@ -1,6 +1,6 @@
-# R3 PLUS Deployment and Mini-Program Sources
+# Ackermann Deployment and Mini-Program Sources
 
-`ros_car_core/` is the deployable R3 PLUS feature baseline. It maps onto the
+`ros_car_core/` is the deployable Ackermann feature baseline. It maps onto the
 standard ROS2 package at `src/yahboomcar_ctrl/`:
 
 - Python nodes -> `yahboomcar_ctrl/`

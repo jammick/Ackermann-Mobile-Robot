@@ -1,4 +1,4 @@
-# R3 PLUS 节点管理器
+# Ackermann 节点管理器
 
 ROS2 守护节点，提供远程启停 ROS2 节点的服务。微信小程序通过 rosbridge WebSocket 调用这些服务，实现**一键启动/停止功能**，无需在小车终端手动输入命令。
 
@@ -79,7 +79,7 @@ ros2 run r3plus_manager r3plus_manager_node
 
 ```ini
 [Unit]
-Description=R3 PLUS Node Manager
+Description=Ackermann Node Manager
 After=network.target
 
 [Service]

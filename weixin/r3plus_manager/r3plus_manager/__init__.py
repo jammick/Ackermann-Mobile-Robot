@@ -1,1 +1,1 @@
-"""R3 PLUS Node Manager package"""
+"""Ackermann Node Manager package"""

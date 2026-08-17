@@ -1,5 +1,5 @@
 # ============================================================
-# R3 PLUS Ackermann Nav2 Configuration
+# Ackermann Nav2 Configuration
 # ============================================================
 # Key design decisions for Ackermann:
 #   - SmacPlannerHybrid with DUBIN motion model (no reverse)
