@@ -1,397 +1,146 @@
-# 阿克曼移动机器人
+# R3 PLUS 阿克曼智能小车
 
-基于 **R3 PLUS** 阿克曼转向智能移动机器人的完整 ROS2 Humble 机器人系统，配套 **微信小程序** 实现远程控制、SLAM 建图、自主导航、人体跟随、手势控制和语音交互。
+[English](README.md)
 
-本项目基于 **Yahboom R3 PLUS** 底盘和 **地平线 RDK X5** 计算板，提供从底层阿克曼运动学和传感器融合到高层 AI 感知和自然语言交互的全栈自动驾驶解决方案。
+这是面向展厅导览的 ROS 2 Humble 智能机器人项目，运行于 Yahboom R3 PLUS 阿克曼底盘和地平线 RDK X5，集成建图、导航、定点讲解、语音交互、音乐、视觉交互与微信小程序控制。
 
----
+## 功能总览
 
-## 目录
-
-- [功能特性](#功能特性)
-- [系统架构](#系统架构)
-- [硬件需求](#硬件需求)
-- [软件依赖](#软件依赖)
-- [项目结构](#项目结构)
-- [构建 ROS2 工作空间](#构建-ros2-工作空间)
-- [使用方法](#使用方法)
-- [微信小程序](#微信小程序)
-- [部署](#部署)
-- [核心设计决策](#核心设计决策)
-- [许可证](#许可证)
-
----
-
-## 功能特性
-
-| 功能 | 说明 |
+| 模块 | 当前实现 |
 |---|---|
-| **阿克曼驱动** | 完整的阿克曼运动学，包含转向角转换、舵机控制和安全超时 |
-| **SLAM 建图** | SLAM Toolbox（在线同步模式，Ceres 求解器）+ YDLidar X3 Pro + 深度增强激光扫描 |
-| **Nav2 导航** | AMCL 定位 + SmacPlannerHybrid（Dubin 路径）+ RegulatedPurePursuit 控制器，针对阿克曼约束调优 |
-| **脱困策略** | 自定义 Nav2 BackUp 动作服务器，3 种策略：倒车前进、三点转向、摆动前进 — 专为无法原地旋转的机器人设计 |
-| **人体跟随** | BPU 加速人体检测（dosod）+ 深度测距 + PI 控制器 + 避障 |
-| **手势控制** | BPU 流水线：mono2d 人体/手部检测 → 手部关键点（21 点）→ 手势分类 → 速度指令 |
-| **语音交互** | 30+ 离线中文指令词（模糊匹配）+ 火山引擎豆包大模型智能对话 |
-| **语音识别** | USB 麦克风 + 能量 VAD + 火山引擎云端 ASR（WebSocket 流式） |
-| **语音合成** | 豆包 TTS V3 双向流式 WebSocket（7 种音色预设）+ espeak-ng 离线回退 |
-| **EKF 传感器融合** | robot_localization 融合编码器速度 + IMU 偏航/角速度/加速度 |
-| **节点管理器** | 通过 ROS2 服务远程启停所有模式 + UDP 设备发现 + 电池监控 |
-| **微信小程序** | 远程驾驶（摇杆/方向键）、SLAM 建图、Nav2 导航（地图画布）、语音聊天、功能开关 |
+| 底盘与定位 | 阿克曼驱动、MCU 串口、编码器、IMU、电池、TF、EKF |
+| 建图 | YDLidar X3 Pro + `slam_toolbox` 在线建图 |
+| 初始定位 | 每张地图独立保存建图起点，AMCL 激光定位 |
+| 路径规划 | Nav2 `SmacPlannerHybrid`、Dubin 曲线搜索、MPPI Ackermann 控制 |
+| 避障脱困 | 激光/深度代价地图、人员礼让、激光验证的 `WallEscape` |
+| 导览 | `NavigateToPose` Action 状态机、点位讲解与多点路线 |
+| 运动安全 | `motion_arbiter`：急停 > 遥控 > 脱困 > 手势 > 导航 > 跟随 > 语音 |
+| 语音 | 本地 `hobot_audio` BPU ASR -> 协议桥 -> 本地意图/豆包 LLM -> 流式 TTS |
+| 视觉 | BPU 人体/手势、RGB-D 跟随、导航人员监测、PaddleOCR 展牌识别 |
+| 小程序 | 遥控、建图、地图/点位/路线、导览、语音、音乐和功能状态 |
 
----
+## 硬件
+
+| 设备 | 用途 |
+|---|---|
+| 地平线 RDK X5 | Ubuntu 22.04 aarch64、ROS 2 Humble、BPU/TROS |
+| R3 PLUS 底盘 | 约 `281.1 x 203.9 mm`，轴距 `143.3 mm`，最小转弯半径约 `0.35 m` |
+| STM32 MCU | 通过 `/dev/guide_mcu` 控制电机、转向、编码器、IMU 与电池 |
+| YDLidar X3 Pro | SLAM、AMCL、导航与脱困主安全传感器 |
+| Orbbec Astra Pro | RGB-D 相机，用于跟随、手势、人员监测与 OCR |
+| Newmine USB 麦克风 | 本地语音识别输入：`plughw:CARD=Newmine,DEV=0` |
+| 扬声器 | TTS 与音乐的 PulseAudio/ALSA 输出 |
 
 ## 系统架构
 
-```
-┌─────────────────────────────┐         ┌──────────────────────────────────────────┐
-│        微信小程序             │         │          R3 PLUS 机器人 (RDK X5)          │
-│                             │  UDP    │                                          │
-│  ┌───────┐  ┌───────────┐  │ 设备发现 │  ┌─────────────────────────────────────┐ │
-│  │ 首页  │  │   控制    │  │◄───────►│  │        r3plus_manager               │ │
-│  │(扫描) │  │ (摇杆)    │  │ :9091   │  │  (节点生命周期 + UDP 广播)           │ │
-│  └───────┘  └───────────┘  │         │  └─────────────────────────────────────┘ │
-│                             │         │                    │                      │
-│  ┌───────┐  ┌───────────┐  │ WebSocket│                │ ROS2 服务              │
-│  │ 地图  │  │   功能    │  │◄───────►│  ┌─────────────┴──────────────────┐    │
-│  │(SLAM/ │  │(语音/     │  │ :9090   │  │        rosbridge_server        │    │
-│  │ 导航) │  │ 跟随/     │  │         │  │   (WebSocket ↔ ROS2 桥接)      │    │
-│  │       │  │ 手势)     │  │         │  └─────────────┬──────────────────┘    │
-│  └───────┘  └───────────┘  │         │                │ ROS2 话题/服务          │
-│                             │         │    ┌───────────┴───────────┐            │
-│  ┌─────────────────────┐   │         │    │    ROS2 节点图         │            │
-│  │  rosbridge.js       │   │         │    │                       │            │
-│  │  ackermann.js       │   │         │    │  r3plus_driver        │            │
-│  │  discovery.js       │   │         │    │  ekf_node             │            │
-│  │  mapRenderer.js     │   │         │    │  slam_toolbox / nav2  │            │
-│  │  storage.js         │   │         │    │  person_follower      │            │
-│  └─────────────────────┘   │         │    │  voice_control        │            │
-│                             │         │    │  mic_asr + tts_player │            │
-└─────────────────────────────┘         │    │  wall_escape_server   │            │
-                                        │    │  gesture_control      │            │
-                                        │    └───────────────────────┘            │
-                                        │            │                             │
-                                        │    ┌───────┴────────┐                   │
-                                        │    │    硬件          │                   │
-                                        │    │ MCU (串口)       │                   │
-                                        │    │ YDLidar X3 Pro  │                   │
-                                        │    │ Astra Pro 摄像头 │                   │
-                                        │    │ USB 麦克风       │                   │
-                                        │    │ ES8326 DAC 音频  │                   │
-                                        │    └────────────────┘                   │
-                                        └──────────────────────────────────────────┘
+```text
+微信小程序 -- WebSocket :9090 --> rosbridge --> ROS 2 节点图
+    | UDP :9091                                  |
+    +--------------------------------------- r3plus_manager
+                                                    |
+雷达 / 相机 / MCU / 音频 -> 功能节点 -> motion_arbiter -> /cmd_vel -> 底盘驱动 -> MCU
+                                   |                    |
+                                   +-- Nav2 / 导览       +-- 遥控与急停最高优先级
 ```
 
----
+`r3plus_manager` 管理模式进程组和健康状态；`motion_arbiter` 是唯一能发布最终 `/cmd_vel` 的节点。所有输入命令都有新鲜度超时，超时、未知来源或仲裁器异常均输出零速度。
 
-## 硬件需求
+## 导航、避障与安全
 
-| 组件 | 设备路径 | 用途 |
-|---|---|---|
-| R3 PLUS MCU（串口） | `/dev/guide_mcu` | 底盘电机控制、编码器、IMU、电池 |
-| YDLidar X3 Pro | `/dev/guide_lidar` | 2D 激光雷达，用于 SLAM 和 Nav2（360°，0.12–8m） |
-| 奥比中光 Astra Pro（UVC） | USB (0x2bc5:0x0501) | RGB + 深度摄像头，用于人体/手势检测 |
-| Newmine USB 麦克风 | `plughw:CARD=Newmine` | 语音输入（ASR） |
-| ES8326 音频 DAC | `plughw:2,0` | 扬声器输出（3.5mm 接口） |
-| 地平线 RDK X5 | — | 主计算板（aarch64，A55 核心，BPU AI 推理） |
+1. **建图**：只有 `slam_toolbox` 在建图模式发布 `/map` 和 `map -> odom`。
+2. **导航**：停止 SLAM 后，以 `map_server + AMCL + Nav2` 发布导航地图和定位 TF；两种模式的地图发布者严格互斥。
+3. **初始位姿**：导航只使用该地图的建图起点。把小车放回建图时相同物理位置和朝向后，由用户确认发布 `/initialpose`；定位完成前不发送导航或导览目标。
+4. **全局规划**：Smac Hybrid-A* 使用 Dubin 模型搜索 `(x,y,heading)`，生成满足阿克曼最小曲率的轨迹，而不是不可执行的栅格折线。
+5. **局部控制**：MPPI 在预测窗内采样阿克曼轨迹，依据 2D 激光、深度转激光、路径、目标和曲率代价选择速度和转向。当前导航上限为 `0.35 m/s`，没有制动距离和净空实测前不能随意提速。
+6. **到点逻辑**：Nav2 位置容差 `0.15 m`，导览近距离完成阈值 `0.18 m`；点位 `yaw` 只用于地图显示和编辑，不要求车头在点位旁对正。
+7. **脱困**：`WallEscape` 先清代价地图并检查前向转弯弧线；仅在后方激光新鲜且安全时允许受限倒车，倒车不能向目标靠近或造成前后振荡。
 
----
+## 主要业务链路
 
-## 软件依赖
+### 地图、点位和导览
 
-### 系统级
+- 建图只能从地图页手动启动；保存地图时记录建图起点。
+- 车端 `/home/sunrise/ros_car/maps` 是地图文件真源。同步会清理已删除地图关联的本地点位、路线、导览配置和定位数据。
+- 点位包含 `id`、`name`、`mapName`、`x/y/yaw`、`explainText` 与校准状态；路线只能引用同一张地图的点位。
+- `tour_guide` 统一处理单点与多点任务：启动、讲解、暂停、继续、重试、跳过、停止、人员让行，以及 `auto` / `voice_confirm` / `manual` 三种推进方式。
+- 当前地图由“导航页手动加载并完成定位”定义。语音不能启动建图、加载地图或切换地图，防止未定位或跨地图导航。
 
-- **Rosmaster_Lib** — MCU 串口通信 Python 库
-- **YDLidar-SDK** — YDLidar C 语言库
-- **libuvc**、**libglog**、**OpenNI2** — 奥比中光 Astra 摄像头驱动
-- **espeak-ng** — 离线 TTS 回退
-- **arecord** / **aplay** — ALSA 音频录制和播放
-- **websockets** — Python WebSocket 客户端（ASR/TTS）
-- **opencv-python** / **cv_bridge** — 图像处理
+### 语音、TTS 与音乐
 
-### TROS（地平线 RDK X5 平台包）
-
-- **hobot_dosod** — BPU 目标检测（dosod_mlp3x_l 模型）
-- **hobot_codec** — 图像编解码（JPEG ↔ NV12 共享内存）
-- **hobot_shm** — 零拷贝共享内存传输
-- **mono2d_body_detection** — BPU 人体/手部检测
-- **hand_lmk_detection** — BPU 手部关键点检测（21 点）
-- **hand_gesture_detection** — 手势分类
-- **gesture_control** — 手势到速度映射
-- FastDDS 共享内存 XML 配置（`shm_fastdds.xml`）
-
-### ROS2 包（Humble）
-
-- `robot_localization` — EKF 传感器融合
-- `nav2_bringup`、`nav2_msgs`、`nav2_common` — Nav2 导航栈
-- `slam_toolbox` — SLAM 建图
-- `depthimage_to_laserscan` — 深度图转激光扫描
-- `rosbridge_server` — WebSocket 桥接（小程序通信）
-- `image_transport`、`camera_info_manager` — 图像处理
-
-### 云端 API
-
-- **火山引擎 ASR** — 云端语音识别（WebSocket）
-- **火山引擎豆包大模型** — 智能对话（ark API）
-- **豆包 TTS V3** — 语音合成（双向 WebSocket 流式）
-
----
-
-## 项目结构
-
-```
-ackermann-mobile-robot/
-├── src/                              # ROS2 工作空间源码
-│   ├── astra_camera/                 # 奥比中光 Astra 摄像头驱动 (C++, ament_cmake)
-│   │   ├── src/                      #   摄像头节点源码
-│   │   ├── launch/                   #   摄像头启动文件
-│   │   ├── openni2_redist/           #   OpenNI2 运行时库 (arm64/x64/arm)
-│   │   └── scripts/                  #   USB 规则和安装脚本
-│   ├── astra_camera_msgs/            # 摄像头消息/服务定义
-│   ├── r3plus_bringup/               # 核心底盘驱动 + EKF (ament_python)
-│   │   ├── r3plus_bringup/
-│   │   │   └── ackermann_driver.py   #   主驱动节点（串口 MCU、里程计、IMU、TF）
-│   │   ├── config/
-│   │   │   ├── r3plus.yaml           #   驱动参数
-│   │   │   └── ekf.yaml              #   EKF 传感器融合配置
-│   │   └── launch/
-│   │       └── bringup.launch.py     #   基础驱动 + robot_state_publisher + EKF
-│   ├── r3plus_interfaces/            # 自定义 ROS2 服务定义
-│   │   └── srv/Launch.srv            #   Launch/Terminate 服务接口
-│   ├── r3plus_manager/               # 节点生命周期管理器 (ament_python)
-│   │   └── r3plus_manager/
-│   │       └── r3plus_manager_node.py #  模式管理 + UDP 发现 + 电池监控
-│   ├── yahboomcar_ctrl/              # 主功能包 (ament_python)
-│   │   ├── yahboomcar_ctrl/
-│   │   │   ├── person_follower_node.py  # 人体跟随（BPU 检测）
-│   │   │   ├── voice_control_node.py    # 语音交互（离线 + LLM）
-│   │   │   ├── mic_asr_node.py          # 麦克风 ASR + VAD
-│   │   │   ├── tts_player_node.py       # TTS（豆包 V3 + espeak-ng 回退）
-│   │   │   ├── wall_escape_server.py    # 阿克曼脱困（3 种策略）
-│   │   │   ├── keyboard_teleop.py       # 键盘遥控
-│   │   │   └── image_to_compressed_node.py  # Image → CompressedImage 桥接
-│   │   ├── launch/                   #   所有模式启动文件
-│   │   ├── config/
-│   │   │   ├── nav2_params.yaml      #   Nav2 配置（阿克曼调优）
-│   │   │   ├── person_follow_params.yaml
-│   │   │   └── slam_toolbox_params.yaml
-│   │   └── behavior_trees/           #   自定义 Nav2 行为树（阿克曼）
-│   ├── yahboomcar_description/       # 机器人 URDF 模型
-│   │   └── urdf/r3plus.urdf
-│   ├── ydlidar_ros2_driver-humble/   # YDLidar X3 Pro 驱动 (C++, ament_cmake)
-│   └── voice/                        # TTS WebSocket 协议辅助
-│
-├── weixin/                           # 微信小程序 + 部署脚本
-│   ├── miniprogram_core/             # 小程序源码
-│   │   ├── pages/
-│   │   │   ├── home/                 #   设备发现和连接
-│   │   │   ├── control/              #   远程驾驶（摇杆 / 方向键）
-│   │   │   ├── map/                  #   SLAM 建图 + Nav2 导航
-│   │   │   └── feature/              #   语音聊天 + 功能开关 + 设置
-│   │   ├── components/
-│   │   │   └── joystick/             #   虚拟摇杆组件
-│   │   ├── custom-tab-bar/           #   自定义底部标签栏
-│   │   └── utils/
-│   │       ├── rosbridge.js          #   ROS2 WebSocket 通信管理器
-│   │       ├── ackermann.js          #   阿克曼转向运动学
-│   │       ├── discovery.js          #   UDP 局域网设备发现
-│   │       ├── mapRenderer.js        #   Canvas 栅格地图渲染引擎
-│   │       └── storage.js            #   本地存储封装
-│   ├── ant/                          # 微信开发者工具项目包装
-│   │   ├── project.config.json       #   AppID: wxae298d6577d851b4
-│   │   └── miniprogram/              #   miniprogram_core 的符号链接/副本
-│   ├── ros_car_core/                 # 独立 ROS2 节点 + 配置（用于部署）
-│   ├── r3plus_interfaces/            # ROS2 接口包（部署副本）
-│   ├── r3plus_manager/               # ROS2 管理器包（部署副本）
-│   ├── deploy/                       # 关键 Python 文件的独立部署副本
-│   ├── deploy.ps1                    # Windows PowerShell 部署脚本（SSH/SFTP）
-│   ├── deploy_r3plus.sh              # Linux Shell 部署脚本（机器人上 colcon 构建）
-│   ├── r3plus-manager.service        # r3plus_manager 的 systemd 服务单元
-│   └── rosbridge.service             # rosbridge_server 的 systemd 服务单元
-│
-├── .gitignore
-├── LICENSE
-├── README.md
-└── README_cn.md
+```text
+Newmine 麦克风 -> hobot_audio 本地 ASR -> hobot_asr_bridge
+  -> /asr/raw_text -> voice_control -> 本地意图或豆包 LLM
+  -> /tts_text -> 流式 PCM TTS -> 扬声器
 ```
 
----
+- 唤醒词开启时，只有唤醒词和同音别名可打开约 10 秒的多轮对话窗口。
+- 导览“下一站/停止/重试”等确认窗口免二次唤醒。
+- 时间日期、明确运动、跟随/手势、音乐、导览、展牌识别等走本地确定性意图，不等待 LLM；开放式问答与实时信息才调用联网模型。
+- TTS 使用短句队列和 PCM 流式播放，失败时回退 `espeak-ng`。播报或讲解时音乐暂停，结束后恢复；播放音频会从 ASR 输入中被过滤，不能进入聊天或执行指令。
 
-## 构建 ROS2 工作空间
+### 视觉模式
 
-### 前置条件
+- **人体跟随**：先绑定目标，再以人体检测、RGB-D 距离和连续关联跟随。图像、深度、激光过期，目标不确定或无安全弧线时立即停车。
+- **手势控制**：BPU 人体/手部检测 -> 21 个关键点 -> 手势分类 -> `/cmd_vel_gesture`。导航期间通过 overlay 暂停而非销毁当前导航任务。
+- **展牌 OCR**：本地 PaddleOCR 在视觉服务启动后预热；点击识别或在有效语音窗口说“这是什么/介绍眼前展品”后识别展牌编号，匹配可编辑名称与讲解词。OCR 不会发布任何运动命令。
 
-1. 在 RDK X5 上安装 ROS2 Humble（Ubuntu 22.04 aarch64）
-2. 安装地平线 TROS 包
-3. 安装外部依赖：
+## 目录结构
+
+```text
+src/
+  astra_camera/                   Astra 相机驱动与消息
+  ydlidar_ros2_driver-humble/     YDLidar 驱动
+  r3plus_bringup/                 底盘驱动、EKF、机器人模型启动
+  r3plus_manager/                 模式、地图与安全管理器
+  r3plus_interfaces/              自定义 ROS2 服务
+  yahboomcar_ctrl/                建图、导航、导览、语音、视觉与控制节点
+weixin/
+  miniprogram_core/               小程序唯一源码
+  ant/miniprogram/                同步给微信开发者工具的副本
+  ros_car_core/                   可部署节点、参数、Launch 与行为树基线
+  r3plus_manager/, interfaces/    部署用 Manager/接口包
+  tools/release_r3plus.py         带备份、构建、健康检查和回滚的发布工具
+```
+
+`build/`、`install/`、`log/`、`__pycache__/`、小程序私有配置、API Key、现场地图、音乐文件和下载模型包均不提交 Git。
+
+## 构建与启动
+
+目标环境为 RDK X5 Ubuntu 22.04，已安装 ROS 2 Humble、TROS、Astra/YDLidar 驱动、Nav2、slam_toolbox、robot_localization、depthimage_to_laserscan 与 rosbridge。
 
 ```bash
-# Python 依赖
-pip3 install Rosmaster_Lib websockets opencv-python numpy
-
-# 系统依赖
-sudo apt install espeak-ng ros-humble-robot-localization \
-  ros-humble-nav2-bringup ros-humble-slam-toolbox \
-  ros-humble-depthimage-to-laserscan ros-humble-rosbridge-server
-
-# YDLidar SDK
-git clone https://github.com/YDLIDAR/YDLidar-SDK.git
-cd YDLidar-SDK && mkdir build && cd build && cmake .. && make && sudo make install
-```
-
-### 构建
-
-```bash
-cd ~/ros_car
-colcon build --symlink-install
+cd /home/sunrise/ros_car
+source /opt/ros/humble/setup.bash
+source /opt/tros/humble/setup.bash
+colcon build --packages-select r3plus_manager yahboomcar_ctrl --symlink-install
 source install/setup.bash
+sudo systemctl restart r3plus-manager
+python3 tools/verify_r3plus_runtime.py
 ```
 
----
+systemd 服务文件位于 `weixin/r3plus-manager.service` 与 `weixin/rosbridge.service`。rosbridge 的服务超时为 20 秒，允许模式切换中正常停止和启动 ROS 进程。
 
-## 使用方法
-
-### 启动模式
-
-| 模式 | 命令 |
-|---|---|
-| 仅基础驱动 | `ros2 launch r3plus_bringup bringup.launch.py` |
-| SLAM 建图 | `ros2 launch yahboomcar_ctrl all_sensors.launch.py use_slam:=true` |
-| 导航 | `ros2 launch yahboomcar_ctrl all_sensors.launch.py use_nav2:=true map:=/path/to/map.yaml` |
-| 人体跟随 | `ros2 launch yahboomcar_ctrl person_follow.launch.py` |
-| 手势控制 | `ros2 launch yahboomcar_ctrl gesture_control.launch.py` |
-| 语音控制 | `ros2 launch yahboomcar_ctrl voice_control.launch.py` |
-| 键盘遥控 | `ros2 launch yahboomcar_ctrl teleop.launch.py` |
-| 节点管理器 | `ros2 run r3plus_manager r3plus_manager` |
-
-### 通过节点管理器服务
-
-节点管理器提供 ROS2 服务用于远程模式控制（小程序使用）：
-
-```bash
-# 启动模式
-ros2 service call /start_slam std_srvs/srv/Trigger
-ros2 service call /start_navigation std_srvs/srv/Trigger
-ros2 service call /start_follow std_srvs/srv/Trigger
-ros2 service call /start_gesture std_srvs/srv/Trigger
-ros2 service call /start_voice std_srvs/srv/Trigger
-
-# 停止模式
-ros2 service call /stop_navigation std_srvs/srv/Trigger
-ros2 service call /stop_follow std_srvs/srv/Trigger
-```
-
-管理器自动处理模式冲突 — 例如，启动导航会自动停止 SLAM，启动手势控制会自动停止人体跟随。
-
-### 语音指令（离线）
-
-语音控制节点识别 30+ 中文指令词，支持模糊匹配：
-
-| 类别 | 指令 |
-|---|---|
-| 运动 | 前进, 后退, 左转, 右转, 停车/停止 |
-| 速度 | 加速, 减速, 慢一点, 快一点 |
-| 模式 | 跟随我, 停止跟随, 手势控制, 建图, 导航 |
-| 导航 | 去厨房, 去卧室, 回起点（航点名称） |
-| 系统 | 你好小车（唤醒）, 闭嘴（停止 TTS） |
-
----
-
-## 微信小程序
-
-小程序提供 4 个主要页面的移动端界面：
-
-### 首页 — 设备发现
-- 自动 UDP 扫描局域网内的 R3 PLUS 设备
-- 手动输入 IP 回退
-- 上次设备快速重连
-- 电池、电压、航向和速度显示
-- "找车"（蜂鸣）和紧急停止按钮
-
-### 控制 — 远程驾驶
-- 虚拟摇杆（连续 X/Y）或方向键模式（8 方向）
-- 三档速度：0.3 / 0.8 / 1.5 m/s
-- 客户端阿克曼运动学（`ackermann.js`）
-- 手动控制时自动取消导航目标
-- 紧急停止按钮
-
-### 地图 — SLAM 与导航
-- **建图模式**：启动 SLAM，Canvas 实时显示栅格地图，摇杆驾驶，保存地图
-- **导航模式**：加载已保存地图，启动 Nav2，长按设置目标点，航点管理，"回家"，跟随模式
-- 触摸平移、双指缩放、双击缩放（带惯性滚动）
-- Marching Squares 矢量化实现平滑障碍物轮廓
-- 车辆位置箭头（脉冲动画）和轨迹线
-
-### 功能 — 语音与模式
-- 语音交互面板，聊天气泡显示（ASR 输入 + TTS 回复）
-- 唤醒词模式（可自定义，默认"你好小车"）
-- 在线模式（豆包大模型）或离线模式（指令词）
-- 快捷开关：人体跟随、手势控制
-- 设置：语音性格、语言、TTS 音色、语速、API 密钥
-
-### 配置
-
-1. 安装[微信开发者工具](https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html)
-2. 在开发者工具中打开 `weixin/ant/` 目录
-3. 将 `project.config.json` 中的 AppID 替换为你自己的，或使用测试 AppID
-4. 编译并在手机上预览
-
----
-
-## 部署
-
-### 自动部署（Windows）
+## 受控发布
 
 ```powershell
-# 编辑 deploy.ps1 设置机器人 IP 地址
-# 默认：192.168.3.183（用户：sunrise）
-.\deploy.ps1
+$env:R3PLUS_SSH_PASSWORD = '<小车 sudo 密码>'
+python weixin/tools/release_r3plus.py --host <小车IP>
 ```
 
-### 自动部署（Linux）
+该工具会创建车端备份，再上传基线源码、构建 `r3plus_manager` 与 `yahboomcar_ctrl`、重启服务并运行只读健康检查；构建或检查失败会自动回滚。
+
+## 微信小程序与验收
+
+在微信开发者工具打开 `weixin/ant/`。所有改动先在 `weixin/miniprogram_core/` 完成，再同步到 `weixin/ant/miniprogram/`。小程序通过 `:9090` rosbridge 和 UDP `:9091` 通信；用户主动断开会停止功能，所有 TCP 客户端断开超过安全超时时间后，小车自动停止活动功能。
 
 ```bash
-# 编辑 deploy_r3plus.sh 设置机器人 IP 地址
-bash deploy_r3plus.sh
+python3 -m py_compile src/yahboomcar_ctrl/yahboomcar_ctrl/*.py
+python3 -m py_compile src/r3plus_manager/r3plus_manager/*.py
+python3 -m unittest discover -s src/yahboomcar_ctrl/yahboomcar_ctrl -p 'test_*.py'
 ```
 
-### Systemd 服务
-
-安装 systemd 服务文件实现开机自启：
-
-```bash
-# 复制服务文件
-sudo cp r3plus-manager.service /etc/systemd/system/
-sudo cp rosbridge.service /etc/systemd/system/
-
-# 启用并启动
-sudo systemctl enable r3plus-manager rosbridge
-sudo systemctl start r3plus-manager rosbridge
-```
-
----
-
-## 核心设计决策
-
-### 阿克曼优先架构
-整个系统围绕机器人**无法原地旋转**这一约束构建。驱动节点将角速度转换为转向角，Nav2 使用 Dubin 路径（无倒车），脱困服务器实现 J 型转弯和三点转向，键盘遥控使用阿克曼感知的转向转换。
-
-### 双里程计管线
-驱动节点以 50Hz 发布实时 TF（用于 AMCL 预测），EKF 发布更平滑的 `/odometry/filtered` 话题（用于 Nav2 闭环控制）。这避免了 EKF TF 延迟导致 AMCL 粒子漂移的经典问题。
-
-### TROS/BPU 集成
-人体检测和手势识别通过 TROS 包在地平线 BPU 上运行，使用共享内存 FastDDS 实现零拷贝传输。所有使用 BPU 节点的启动文件都设置了 `FASTRTPS_DEFAULT_PROFILES_FILE` 和 `LD_LIBRARY_PATH` 环境变量。
-
-### 语音 + 跟随/手势共存
-"nodriver" 启动变体允许人体跟随或手势控制与语音控制同时运行，共享语音模式基础启动提供的底盘驱动。
-
-### 用户控制优先级
-`/user_control` 话题协调手动和自主控制 — 当小程序摇杆激活时，语音控制和人体跟随暂停其 `/cmd_vel` 输出。
-
----
+发布前应实车回归遥控/急停、建图、定位、导航、导览、语音/TTS/音乐、跟随、手势、OCR、后台与断网。手动遥控必须始终优先；接管后自动模式保持暂停，不能自行恢复。
 
 ## 许可证
 
-本项目基于 MIT 许可证 — 详见 [LICENSE](LICENSE) 文件。
-
-`ydlidar_ros2_driver-humble` 包遵循其自身许可条款 — 详见 `src/ydlidar_ros2_driver-humble/LICENSE.txt`。
+本项目采用 [MIT License](LICENSE)。Astra 与 YDLidar 上游组件保留各自许可证。
